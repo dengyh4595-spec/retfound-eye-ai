@@ -79,6 +79,7 @@ def parse_prediction(body: dict) -> Prediction:
                 label=str(item.get("label") or CFP9_LABEL_ZH[code]),
                 raw_logit=float(item["raw_logit"]),
                 probability=float(item["probability"]),
+                raw_probability=float(item["probability"]),
                 calibrated_probability=p_cal,
                 threshold_logit=float(item["threshold_logit"]),
                 threshold_probability=float(item["threshold_probability"]),

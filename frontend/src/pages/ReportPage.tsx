@@ -288,9 +288,7 @@ export function ReportPage() {
                     {h.note}
                   </div>
                 )}
-                <div className="warn-text" style={{ marginTop: 8 }}>
-                  Grad-CAM 表示模型关注区域，不是病灶分割，不能测量病灶面积。
-                </div>
+
               </div>
             ))
           ) : (
@@ -364,8 +362,8 @@ export function ReportPage() {
             {result.prediction.labels.length > 0 && (
               <div style={{ marginTop: 14 }}>
                 <div className="hint" style={{ marginBottom: 8 }}>
-                  9 个标签独立 sigmoid。此处显示 calibrated_probability（温度校准后概率）；
-                  阳性判定使用 raw_logit &gt; val 阈值，不受温度校准影响。未校准的 raw sigmoid 概率不在此展示。
+                  9 个标签独立 sigmoid。主列显示 calibrated_probability（温度校准后概率），仅用于跨标签排序与展示；
+                  阳性判定使用阈值 τ，τ 定义在 raw 概率空间（raw_probability 与 τ 直接比较），不受温度校准影响，故判定旁标注的 raw 值与 τ 可直接核对。
                 </div>
                 <div className="label-table">
                   {result.prediction.labels.map((item) => (
@@ -384,6 +382,9 @@ export function ReportPage() {
                         </span>
                         <span className={item.positive ? "badge badge-warn" : "badge badge-muted"}>
                           {item.positive ? "阳性" : "未达阈值"}
+                          {item.raw_probability != null && item.threshold_probability != null
+                            ? `（raw ${item.raw_probability.toFixed(3)} ${item.positive ? ">" : "<"} τ ${item.threshold_probability.toFixed(3)}）`
+                            : ""}
                         </span>
                       </div>
                     </div>

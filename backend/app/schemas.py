@@ -136,6 +136,7 @@ class LabelPrediction(BaseModel):
     label: str
     raw_logit: float | None = None
     probability: float | None = None
+    raw_probability: float | None = None
     calibrated_probability: float | None = None
     threshold_logit: float | None = None
     threshold_probability: float | None = None

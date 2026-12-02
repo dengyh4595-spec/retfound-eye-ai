@@ -119,6 +119,7 @@ export interface LabelPrediction {
   label: string;
   raw_logit: number | null;
   probability: number | null;
+  raw_probability: number | null;
   calibrated_probability: number | null;
   threshold_logit: number | null;
   threshold_probability: number | null;

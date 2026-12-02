@@ -303,3 +303,51 @@ def test_real_pipeline_structural_metrics_available_false(tmp_path, monkeypatch)
     finally:
         db.close()
 
+def test_raw_probability_kept_when_calibrated_below_threshold():
+    """判定在 raw 概率空间：raw 超阈但校准后低于阈，仍为阳性，且两字段都在。"""
+    from app.services.retfound import CFP9_LABELS, parse_prediction
+
+    labels = []
+    for code in CFP9_LABELS:
+        if code == "myopia":
+            labels.append(
+                {
+                    "code": code,
+                    "label": code,
+                    "raw_logit": -3.42,
+                    "probability": 0.0316,
+                    "calibrated_probability": 0.022,
+                    "threshold_logit": -3.51,
+                    "threshold_probability": 0.029,
+                    "positive": True,
+                    "exploratory": False,
+                }
+            )
+        else:
+            labels.append(
+                {
+                    "code": code,
+                    "label": code,
+                    "raw_logit": -5.0,
+                    "probability": 0.01,
+                    "calibrated_probability": 0.01,
+                    "threshold_logit": -3.51,
+                    "threshold_probability": 0.029,
+                    "positive": False,
+                    "exploratory": code == "csc",
+                }
+            )
+    body = {
+        "labels": labels,
+        "positive_labels": ["myopia"],
+        "summary": {"class_code": "myopia", "class_label": "近视性眼底改变"},
+    }
+    pred = parse_prediction(body)
+    item = next(x for x in pred.labels if x.code == "myopia")
+    assert item.positive is True
+    assert item.raw_probability == pytest.approx(0.0316)
+    assert item.calibrated_probability == pytest.approx(0.022)
+    # 展示层会出现 raw > τ 而 calibrated < τ 的“表象矛盾”，判定仍以 raw 为准。
+    assert item.raw_probability > item.threshold_probability
+    assert item.calibrated_probability < item.threshold_probability
+

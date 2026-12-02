@@ -318,7 +318,11 @@ def test_real_model_with_missing_optional_modules_degrades(
     assert mods["report"] == "missing"
     assert data["report_sections"]
     assert data["findings"]
-    assert data["structural_metrics"] is None
+    # 契约变更：real 模式未接入结构测量时返回对象 + available=false，不再返回 null。
+    sm = data["structural_metrics"]
+    assert sm is not None
+    assert sm["available"] is False
+    assert sm["cup_disc_ratio"] is None
 
 def test_real_explain_pipeline_multi_heatmap(client, auth, valid_png, run_task, monkeypatch):
     """进程内 real 接线：/v1/explain 返回多热力图时，pipeline 正确组装附件与证据。
