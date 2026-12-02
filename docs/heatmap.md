@@ -66,6 +66,27 @@ label | prob | raw_mean | raw_std | raw_range(max-min) | norm_std | neighbor_cor
   几乎完全重叠时告警）。
 - 该数值仅如实记录、打印，**不参与任何门禁或门控**；不得据此判定热力图或模型失效。
 
+## probability 与 calibrated_probability 的区别
+
+`/v1/predict` 与 `/v1/explain` 都返回逐标签概率，但两个字段口径不同，不可混用：
+
+- `labels[].probability`：**原始 sigmoid 输出**（raw sigmoid），未做温度校准。
+- `labels[].calibrated_probability`：**温度校准后的概率**（temperature scaling），
+  温度参数 T 在验证集上确定。
+- 当某标签的 `T=1` 时两者数值相同；`T≠1` 时可相差约 1.7–7 个百分点。
+- **阳性判定始终使用 `raw_logit > threshold_logit`**，与校准无关；校准只影响展示概率。
+
+### 实测对照（同一次推理）
+
+| 标签 | `probability`（raw sigmoid） | `calibrated_probability`（温度校准） |
+|---|---|---|
+| normal | 0.0311 | 0.0485 |
+| glaucoma | 0.1052 | 0.1761 |
+| retinal_det | 0.8758 | 0.8758 |
+
+> 前端标签表与热力图卡片统一展示 `calibrated_probability`，并标注“已做温度校准；
+> 阈值判定使用 raw_logit”，避免把两个口径的数字混在同一屏而不加区分。
+
 ## 降级与 reason 枚举
 
 结构异常、无阳性标签、图过小、CAM 全零/质量不合格、OOM 等情况一律返回空 `heatmaps`

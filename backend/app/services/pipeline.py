@@ -26,6 +26,7 @@ from app.schemas import (
     ModuleState,
     ModuleStatus,
     Prediction,
+    StructuralMetrics,
 )
 from app.services.explainability import ExplainabilityService
 from app.services.knowledge import KnowledgeBundle, KnowledgeService
@@ -99,6 +100,17 @@ class AnalysisPipeline:
         self._step(db, task, "调用分类模型")
         if prediction is None:
             prediction = self.retfound.predict(image_path, task.eye_side)
+
+        # real 模式下结构测量尚未接入：即便 explain 失败/未配置，也返回对象 + available=false，
+        # 与 mock 模式形态一致，前端据此显示“未接入”，不显示 0 或占位数值。
+        if structural_metrics is None and mode == "real":
+            structural_metrics = StructuralMetrics(
+                available=False,
+                cup_disc_ratio=None,
+                rim_area_ratio=None,
+                is_mock=False,
+                note="结构测量模块尚未接入，未生成杯盘比等测量值。",
+            )
 
         module_statuses: list[ModuleStatus] = [
             ModuleStatus(

@@ -4,6 +4,9 @@
 - RUN_MODE 仅允许 mock / real；real 模式未配置真实服务时由适配器显式报错，
   绝不静默回退到 mock。
 - 所有密钥仅通过后端环境变量读取，不写入前端或代码仓库。
+- 解释服务（/v1/explain）与分类服务（/v1/predict）由同一个 model_service 提供，
+  因此 EXPLAINABILITY_BASE_URL 未配置时回退到 RETFOUND_BASE_URL；知识/报告是
+  独立服务，不做该回退。
 """
 
 from __future__ import annotations
@@ -11,7 +14,7 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import field_validator
+from pydantic import PrivateAttr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # backend/app/config.py -> backend/app -> backend -> tongzhi
@@ -26,6 +29,9 @@ class Settings(BaseSettings):
         extra="ignore",
         case_sensitive=False,
     )
+
+    # 记录是否发生了 explainability → retfound 的地址回退，供启动日志使用。
+    _explain_url_fallback: bool = PrivateAttr(default=False)
 
     # ---- 应用 ----
     app_name: str = "瞳知 · 眼底多病辅助筛查与证据可视化平台"
@@ -92,6 +98,18 @@ class Settings(BaseSettings):
         if v not in ("mock", "real"):
             raise ValueError("RUN_MODE 只能是 'mock' 或 'real'")
         return v
+
+    @model_validator(mode="after")
+    def _fallback_explain_url(self) -> "Settings":
+        """EXPLAINABILITY_BASE_URL 为空时回退到 RETFOUND_BASE_URL。
+
+        只回退地址，不改变行为：两者都为空时仍保持未配置（real 下由适配器
+        抛出 service_not_configured → missing）。显式设置以显式值为准。
+        """
+        if not self.explainability_base_url and self.retfound_base_url:
+            self.explainability_base_url = self.retfound_base_url
+            self._explain_url_fallback = True
+        return self
 
     @property
     def cors_origin_list(self) -> list[str]:

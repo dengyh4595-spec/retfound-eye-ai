@@ -240,4 +240,11 @@ class ExplainabilityService:
                 message=f"未生成热力图：{reason}。",
                 reason=reason,
             )
-        return artifacts, None, status, prediction
+        metrics = StructuralMetrics(
+            available=False,
+            cup_disc_ratio=None,
+            rim_area_ratio=None,
+            is_mock=False,
+            note="结构测量模块尚未接入，未生成杯盘比等测量值。",
+        )
+        return artifacts, metrics, status, prediction

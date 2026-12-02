@@ -181,6 +181,8 @@ export function ReportPage() {
   const original = findArtifact(result.image_artifacts, "original");
   const heatmaps = result.image_artifacts.filter((a) => a.type === "heatmap");
   const segmentation = findArtifact(result.image_artifacts, "segmentation");
+  const structural = result.structural_metrics;
+  const structuralUnavailable = !structural || structural.available === false;
   const evidenceMap = new Map(result.evidence.map((e) => [e.id, e]));
   const selected: Evidence | undefined = evidenceMap.get(selectedEvidence);
   const sourceOf = (id: string | null) => (id ? result.sources.find((s) => s.id === id) : undefined);
@@ -268,13 +270,15 @@ export function ReportPage() {
                   <b>{h.label_zh || h.label || "热力图"}</b>
                   {h.label && <span className="mono hint">{h.label}</span>}
                   {h.exploratory && <span className="badge badge-warn">exploratory</span>}
-                  {h.probability != null && h.probability < 0.5 && (
-                    <span className="badge badge-warn">低置信</span>
+                  {h.calibrated_probability != null && h.calibrated_probability < 0.5 && (
+                    <span className="badge badge-warn" title="已做温度校准；阈值判定使用 raw_logit">
+                      低置信
+                    </span>
                   )}
                   {h.is_mock && <span className="badge badge-mock">模拟</span>}
                 </div>
-                <div className="hint">
-                  概率 {h.probability == null ? "—" : h.probability.toFixed(3)}
+                <div className="hint" title="已做温度校准；阈值判定使用 raw_logit">
+                  校准概率 {h.calibrated_probability == null ? "—" : h.calibrated_probability.toFixed(3)}
                   {" · "}阈值 τ=
                   {h.threshold_probability == null ? "—" : h.threshold_probability.toFixed(3)}
                   {" · "}方法 {h.method_detail || h.method || "Grad-CAM"}
@@ -307,14 +311,14 @@ export function ReportPage() {
             <div className="metric-grid">
               <div className="metric">
                 <div className="label">杯盘比 (CDR)</div>
-                <div className={`value ${result.structural_metrics?.cup_disc_ratio == null ? "null" : ""}`}>
-                  {result.structural_metrics?.cup_disc_ratio == null ? "— 未测量" : result.structural_metrics.cup_disc_ratio}
+                <div className={`value ${structuralUnavailable || structural?.cup_disc_ratio == null ? "null" : ""}`}>
+                  {structuralUnavailable ? "未接入" : structural?.cup_disc_ratio == null ? "— 未测量" : structural.cup_disc_ratio}
                 </div>
               </div>
               <div className="metric">
                 <div className="label">盘沿面积比</div>
-                <div className={`value ${result.structural_metrics?.rim_area_ratio == null ? "null" : ""}`}>
-                  {result.structural_metrics?.rim_area_ratio == null ? "— 未测量" : result.structural_metrics.rim_area_ratio}
+                <div className={`value ${structuralUnavailable || structural?.rim_area_ratio == null ? "null" : ""}`}>
+                  {structuralUnavailable ? "未接入" : structural?.rim_area_ratio == null ? "— 未测量" : structural.rim_area_ratio}
                 </div>
               </div>
             </div>
@@ -360,7 +364,8 @@ export function ReportPage() {
             {result.prediction.labels.length > 0 && (
               <div style={{ marginTop: 14 }}>
                 <div className="hint" style={{ marginBottom: 8 }}>
-                  9 个标签独立 sigmoid；阳性判定为 raw_logit &gt; val 阈值。概率为温度校准值，阈值判定不因校准改变。
+                  9 个标签独立 sigmoid。此处显示 calibrated_probability（温度校准后概率）；
+                  阳性判定使用 raw_logit &gt; val 阈值，不受温度校准影响。未校准的 raw sigmoid 概率不在此展示。
                 </div>
                 <div className="label-table">
                   {result.prediction.labels.map((item) => (
@@ -371,7 +376,7 @@ export function ReportPage() {
                         {item.exploratory && <span className="badge badge-warn">exploratory</span>}
                       </div>
                       <div className="label-values">
-                        <span className="label-prob">
+                        <span className="label-prob" title="已做温度校准；阈值判定使用 raw_logit">
                           {item.calibrated_probability == null ? "—" : item.calibrated_probability.toFixed(3)}
                         </span>
                         <span className="hint">

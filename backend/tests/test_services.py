@@ -203,10 +203,103 @@ def test_real_explain_multiple_heatmaps_and_threshold(tmp_path, monkeypatch):
 
     assert prediction is not None
     assert prediction.positive_labels == list(positives)
-    assert metrics is None
+    # real 模式结构测量未接入也必须返回对象 + available=false（与 mock 形态一致）。
+    assert metrics is not None
+    assert metrics.available is False
+    assert metrics.cup_disc_ratio is None
     # 多张阳性热力图保留；retinal_det(0.10<0.15) 被阈值过滤；csc 非阳性被过滤
     assert [a.label for a in artifacts] == ["dr", "glaucoma"]
     assert artifacts[0].id == "tid-heatmap-dr"
     assert artifacts[0].transform["orig_w"] == 800
     assert status.status.value == "ok"
+
+def test_real_pipeline_structural_metrics_available_false(tmp_path, monkeypatch):
+    """real 模式下 explain 未配置时，pipeline 仍返回 StructuralMetrics(available=False)。"""
+    import io
+    import uuid
+
+    from PIL import Image
+
+    from app import models
+    from app.database import Base, SessionLocal, engine
+    from app.schemas import Prediction
+    from app.services import pipeline as pipeline_module
+    from app.services.storage import get_storage
+
+    Base.metadata.create_all(bind=engine)
+
+    buf = io.BytesIO()
+    Image.new("RGB", (64, 64), (180, 100, 60)).save(buf, "PNG")
+    data = buf.getvalue()
+    stored = get_storage().save(data, "images", ".png")
+    suffix = uuid.uuid4().hex
+    image_id = f"pipe-img-{suffix}"
+    task_id = f"pipe-task-{suffix}"
+
+    db = SessionLocal()
+    try:
+        img = models.Image(
+            id=image_id,
+            original_filename="x.png",
+            stored_filename=stored,
+            mime_type="image/png",
+            size_bytes=len(data),
+            width=64,
+            height=64,
+            eye_side="left",
+        )
+        task = models.Task(
+            id=task_id,
+            image_id=image_id,
+            eye_side="left",
+            status="processing",
+            current_step="",
+            mode="real",
+        )
+        db.add_all([img, task])
+        db.commit()
+
+        saved = (
+            settings.run_mode,
+            settings.explainability_base_url,
+            settings.retfound_base_url,
+            settings.knowledge_base_url,
+            settings.report_base_url,
+        )
+        settings.run_mode = "real"
+        settings.explainability_base_url = None  # 触发 service_not_configured
+        settings.retfound_base_url = "http://model-service.test"
+        settings.knowledge_base_url = None
+        settings.report_base_url = None
+
+        def fake_predict(image_path, eye_side):
+            return Prediction(
+                class_code="normal",
+                class_label="未见明显异常",
+                score=0.5,
+                labels=[],
+                positive_labels=[],
+                is_mock=False,
+            )
+
+        monkeypatch.setattr(pipeline_module.pipeline.retfound, "predict", fake_predict)
+        try:
+            pipeline_module.pipeline.run(db, task)
+        finally:
+            (
+                settings.run_mode,
+                settings.explainability_base_url,
+                settings.retfound_base_url,
+                settings.knowledge_base_url,
+                settings.report_base_url,
+            ) = saved
+
+        row = db.get(models.AnalysisResultRow, task_id)
+        assert row is not None
+        sm = row.payload["structural_metrics"]
+        assert sm is not None
+        assert sm["available"] is False
+        assert sm["cup_disc_ratio"] is None
+    finally:
+        db.close()
 

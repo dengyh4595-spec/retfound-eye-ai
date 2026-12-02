@@ -142,6 +142,7 @@ export interface Prediction {
 }
 
 export interface StructuralMetrics {
+  available: boolean;
   cup_disc_ratio: number | null;
   rim_area_ratio: number | null;
   is_mock: boolean;

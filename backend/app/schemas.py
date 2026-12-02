@@ -159,6 +159,7 @@ class Prediction(BaseModel):
 
 
 class StructuralMetrics(BaseModel):
+    available: bool = False
     cup_disc_ratio: float | None = None
     rim_area_ratio: float | None = None
     is_mock: bool = True

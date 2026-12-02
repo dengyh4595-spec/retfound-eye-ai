@@ -32,6 +32,11 @@ def init_db() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    if getattr(settings, "_explain_url_fallback", False):
+        logger.info(
+            "explainability_base_url 未配置，已回退到 retfound_base_url=%s",
+            settings.retfound_base_url,
+        )
     init_db()
     db = SessionLocal()
     try:

@@ -152,3 +152,42 @@
 
 ### 提交信息
 `[codearts] H2-B heatmap display`
+## 10. H2-B 修复：解释服务回退与结构指标兜底
+
+### 本轮修复
+- **BUG-1（阻断级）**：`Settings` 增加 `@model_validator(mode="after")`，`EXPLAINABILITY_BASE_URL`
+  为空时回退到 `RETFOUND_BASE_URL`（二者是同一个 model_service 的不同端点）；回退生效时启动日志打印
+  `explainability_base_url 未配置，已回退到 retfound_base_url=<url>`。两者都为空仍保持 missing 语义；
+  显式设置以显式值为准。`.env` 未改动（`EXPLAINABILITY_BASE_URL` 仍为注释）。
+  - `KNOWLEDGE_BASE_URL` / `REPORT_BASE_URL` 是**独立服务**（`/v1/retrieve`、`/v1/report`），
+    不是模型服务端点，**不做回退**，保持 missing，避免把请求打到不存在的接口。
+- **BUG-2**：real 模式下 `StructuralMetrics` 增加 `available` 字段；`_real_explain` 与 `pipeline`
+  在未接入测量时返回对象 + `available=false`（与 mock 形态一致）；前端 CDR / 盘沿面积比卡片显示
+  “未接入”，不显示 0 或占位数值。
+- **口径澄清**：`probability`=原始 sigmoid，`calibrated_probability`=温度校准后概率；阳性判定用
+  `raw_logit > threshold_logit`。前端热力图卡片与标签表统一显示 `calibrated_probability` 并加
+  tooltip“已做温度校准；阈值判定使用 raw_logit”。`docs/heatmap.md` 附实测对照表。
+- **排查结论**：全仓未发现用 `probability` 做阳性判定的地方。判定来自 model_service 的 `positive`
+  字段；热力图仅用 `calibrated_probability` 做**展示门槛**；报告摘要展示 `calibrated_probability`。
+
+### 单测
+- 新增 `tests/test_config.py` 3 例：仅设 `RETFOUND_BASE_URL` → 回退；两者都不设 → `None`；
+  显式设置 `EXPLAINABILITY_BASE_URL` → 不被覆盖。
+- `tests/test_services.py`：real explain 断言 `metrics.available is False`；新增 real pipeline 在
+  explain 未配置时 `structural_metrics.available is False` 且 `cup_disc_ratio is None`。
+
+### 验收（真实结果）
+- `pytest backend -q`：**9 passed, 13 errors**。13 个 `test_api` 为沙箱禁止 localhost socketpair 的
+  `WinError 10051`（需非沙箱环境），与本次改动无关。
+- **真实端到端**（沙箱无法起 9000 端口服务，采用**进程内真实模型 + 进程内 ASGI**，不伪造）：
+  - model_service `/v1/explain` 真实输出：`status=ok`，阳性 `normal/glaucoma/myopia/retinal_det`，
+    3 张 768×768 热力图（retinal_det cal 0.876 / glaucoma cal 0.176 / normal cal 0.048）。
+  - backend 装配：`explainability=ok（2 张）`；`structural_metrics.available=false`。
+  - artifacts：`original(768×768)` + `heatmap-retinal_det(cal 0.876)` + `heatmap-glaucoma(cal 0.176)`，
+    均 768×768；normal 因 cal 0.048 < `heatmap_display_min_prob=0.15` 被正确地不出图。
+- `npm run build` 通过（630 modules，`index-D_SGZSW8.js`）。
+- Edge headless 截图：沙箱禁止 localhost，无法起 5173/8000 服务，未生成 `docs/img/heatmap-ui.png`；
+  如实记录，不伪造。
+
+### 提交信息
+`[codearts] H2-B fix explain fallback and structural metrics`
