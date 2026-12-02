@@ -1,0 +1,117 @@
+"""服务层测试：real 模式未配置不回退 mock、失败标记等。"""
+
+from __future__ import annotations
+
+import pytest
+
+from app.config import settings
+from app.core.errors import AppError
+from app.services.explainability import ExplainabilityService
+from app.services.retfound import RetFoundService
+
+
+def _tiny_image(tmp_path):
+    from PIL import Image
+
+    p = tmp_path / "x.jpg"
+    Image.new("RGB", (64, 64), (180, 100, 60)).save(p, "JPEG")
+    return p
+
+
+def test_retfound_real_missing_config_no_fallback(tmp_path):
+    old_mode, old_url = settings.run_mode, settings.retfound_base_url
+    settings.run_mode = "real"
+    settings.retfound_base_url = None
+    try:
+        with pytest.raises(AppError) as exc:
+            RetFoundService().predict(_tiny_image(tmp_path), "unknown")
+        assert exc.value.code == "service_not_configured"
+        assert exc.value.status_code == 503
+    finally:
+        settings.run_mode = old_mode
+        settings.retfound_base_url = old_url
+
+
+def test_explain_real_missing_config(tmp_path):
+    from app.services.storage import get_storage
+
+    old_mode, old_url = settings.run_mode, settings.explainability_base_url
+    settings.run_mode = "real"
+    settings.explainability_base_url = None
+    try:
+        with pytest.raises(AppError) as exc:
+            ExplainabilityService().explain(
+                _tiny_image(tmp_path), (64, 64), "tid", get_storage()
+            )
+        assert exc.value.code == "service_not_configured"
+    finally:
+        settings.run_mode = old_mode
+        settings.explainability_base_url = old_url
+
+
+def test_mock_quality_not_integrated(tmp_path):
+    from app.services.quality import ImageQualityService
+
+    q = ImageQualityService().analyze(_tiny_image(tmp_path))
+    assert q.status.value == "not_integrated"
+    assert q.metrics is None
+
+def test_retfound_real_parses_nine_label_contract(tmp_path, monkeypatch):
+    import httpx
+
+    from app.services.retfound import CFP9_LABELS
+
+    old_mode, old_url = settings.run_mode, settings.retfound_base_url
+    settings.run_mode = "real"
+    settings.retfound_base_url = "http://model-service.test"
+
+    labels = []
+    for code in CFP9_LABELS:
+        positive = code == "dr"
+        labels.append(
+            {
+                "code": code,
+                "label": code,
+                "raw_logit": 1.0 if positive else -1.0,
+                "probability": 0.73 if positive else 0.27,
+                "calibrated_probability": 0.70 if positive else 0.30,
+                "threshold_logit": 0.2,
+                "threshold_probability": 0.55,
+                "positive": positive,
+                "exploratory": code == "csc",
+            }
+        )
+    body = {
+        "model_name": "CFP9-RETFound-Stage2",
+        "model_version": "test",
+        "summary": {
+            "class_code": "dr",
+            "class_label": "糖尿病视网膜病变",
+        },
+        "labels": labels,
+        "positive_labels": ["dr"],
+        "class_scores": {x["code"]: x["calibrated_probability"] for x in labels},
+        "score": 0.70,
+        "score_meaning": "测试",
+        "decision_rule": "positive = raw_logit > threshold_logit",
+    }
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return body
+
+    monkeypatch.setattr(httpx, "post", lambda *args, **kwargs: FakeResponse())
+    try:
+        pred = RetFoundService().predict(_tiny_image(tmp_path), "left")
+        assert pred.task_type == "multi_label"
+        assert pred.is_mock is False
+        assert [x.code for x in pred.labels] == CFP9_LABELS
+        assert pred.positive_labels == ["dr"]
+        assert pred.model_name == "CFP9-RETFound-Stage2"
+    finally:
+        settings.run_mode = old_mode
+        settings.retfound_base_url = old_url
+

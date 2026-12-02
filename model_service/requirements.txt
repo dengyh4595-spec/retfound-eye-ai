@@ -1,0 +1,10 @@
+# CFP-9 model service runtime (tested with Python 3.10.19 on Windows + CUDA 12.8)
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+python-multipart==0.0.20
+torch==2.8.0
+torchvision==0.23.0
+timm==0.9.2
+numpy==1.26.4
+opencv-python-headless==4.11.0.86
+Pillow==11.1.0

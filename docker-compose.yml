@@ -1,0 +1,46 @@
+# 瞳知平台 Docker Compose 示例（本地/演示部署）
+# 用法：
+#   1) 可选：复制 .env.example 为 .env 并按需修改（不提交到仓库）
+#   2) docker compose up --build
+#   3) 访问 http://localhost:8080
+#
+# 说明：以下 environment 使用 ${VAR:-默认值}，未提供 .env 也可直接启动（演示口令为 tongzhi-demo）。
+# Docker Compose 默认 RUN_MODE=mock；真实 GPU 推理请在本机启动 model_service，
+# 并将后端 RUN_MODE 设为 real、RETFOUND_BASE_URL 指向宿主机模型服务。
+
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    restart: unless-stopped
+    environment:
+      APP_ENV: ${APP_ENV:-production}
+      RUN_MODE: ${RUN_MODE:-mock}
+      # 本地演示默认 SQLite；接入华为云 RDS 时改为 mysql+pymysql://...
+      DATABASE_URL: ${DATABASE_URL:-sqlite:////app/data/app.db}
+      STORAGE_BACKEND: ${STORAGE_BACKEND:-local}
+      STORAGE_LOCAL_DIR: /app/data
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-20}
+      MAX_IMAGE_PIXELS: ${MAX_IMAGE_PIXELS:-40000000}
+      DEMO_ACCESS_TOKEN: ${DEMO_ACCESS_TOKEN:-tongzhi-demo}
+      ENABLE_ACCESS_CONTROL: ${ENABLE_ACCESS_CONTROL:-true}
+      WORKER_ENABLED: ${WORKER_ENABLED:-true}
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-1}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080}
+      MODEL_NAME: ${MODEL_NAME:-CFP9-RETFound-Stage2}
+      MODEL_VERSION: ${MODEL_VERSION:-cfp9-v1-stage2-seed42}
+    volumes:
+      - ./data:/app/data
+    expose:
+      - "8000"
+
+  web:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "8080:80"

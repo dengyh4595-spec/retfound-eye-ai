@@ -1,0 +1,134 @@
+# Environment variables and credentials
+.env
+.env.*
+!.env.example
+!.env.template
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+id_rsa*
+id_ed25519*
+credentials*.json
+service-account*.json
+service_account*.json
+secrets/
+.secrets/
+.aws/
+.ssh/
+
+# Python environments and caches
+.venv/
+venv/
+env/
+ENV/
+.conda/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tox/
+.coverage
+.coverage.*
+htmlcov/
+.ipynb_checkpoints/
+
+# Node dependencies and build output
+node_modules/
+dist/
+dist-ssr/
+build/
+.vite/
+*.local
+.env.local
+.env.*.local
+
+# RETFound and other model weights (store externally)
+weights/
+checkpoints/
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.onnx
+*.h5
+*.hdf5
+*.gguf
+*.ggml
+*.tflite
+*.weights
+*.bin
+
+# Raw or private datasets; keep documentation and evidence images trackable
+datasets/
+raw_data/
+raw_datasets/
+**/data/raw/
+**/data/private/
+*.dcm
+*.dicom
+
+# Tongzhi web platform runtime data (uploads / results / SQLite / logs)
+# Keep: .env.example, dependency lockfiles, alembic migrations, needed configs
+/data/
+/backend/data/
+*.db
+*.sqlite
+*.sqlite3
+*.log
+*.tmp
+
+# Temporary experiments, logs and caches
+runs/
+outputs/
+results/
+wandb/
+mlruns/
+lightning_logs/
+.cache/
+tmp/
+temp/
+
+# Private evidence originals; publish reviewed, redacted copies separately
+private_evidence/
+*.unredacted.*
+
+# Auto-deploy state and sensitive deploy files
+.auto-deploy/
+.auto-deploy/**
+!.auto-deploy/.gitkeep
+
+# CodeArts local index only; preserve all existing configuration files
+/.codeartsdoer/.codebase/
+
+# Editor and operating-system temporary files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+
+# CodeArts / IDE workspace metadata
+.arts/
+.security/
+.codeartsdoer/
+.vscode-test/
+
+# Build artifacts not covered above
+*.tsbuildinfo
+coverage.xml
+*.egg-info/
+*.zip
+*.7z
+*.rar
+*.tar.gz
+
+# Local runtime database and upload caches
+*.sqlite-journal
+*.db-wal
+*.db-shm
+uploads/

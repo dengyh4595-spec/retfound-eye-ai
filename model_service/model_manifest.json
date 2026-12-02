@@ -1,0 +1,25 @@
+{
+  "model_name": "CFP9-RETFound-Stage2",
+  "model_version": "cfp9-v1-stage2-seed42",
+  "model_key": "stage2_seed42",
+  "checkpoint": "checkpoints/stage2_seed42_best.pt",
+  "checkpoint_size_bytes": 3652670853,
+  "checkpoint_sha256": "083a529a90c99723df0f1c49847894ebcb51cc9f837135061a72de19c8995137",
+  "checkpoint_epoch": 33,
+  "manifest_sha256": "87cd436aad0118119b884b14f7f17b041c699699f7bc0cf84f4fd66960249c8e",
+  "labels": [
+    "normal",
+    "dr",
+    "glaucoma",
+    "csc",
+    "disc_edema",
+    "macular_scar",
+    "myopia",
+    "retinal_det",
+    "retinitis_pig"
+  ],
+  "exploratory": ["csc"],
+  "decision_rule": "positive = raw_logit > threshold_logit",
+  "threshold_source": "validation split, specificity=0.90",
+  "calibration_source": "validation split, per-label temperature scaling"
+}
