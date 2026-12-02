@@ -3,6 +3,14 @@ preprocess:
   version: cfp9-v1
   input: RGB color fundus photograph (any size; shortest side >= 358 px in the training data)
   steps:
+    - name: crop_fundus
+      op: largest-FOV-contour-crop (AutoMorph fallback)
+      margin_ratio: 0.02          # 最大轮廓 boundingRect 外扩 2%
+      fallback: center_square     # coverage<0.30 时中心正方形裁剪
+      output: crop image (原像素)
+      note: >-
+        实际推理先执行此步（scripts/02_preprocess.py 同逻辑），再 resize 256。
+        原 yaml 遗漏了本步骤，此处补写以对齐真实实现。
     - name: convert
       op: PIL Image.convert("RGB")
     - name: resize

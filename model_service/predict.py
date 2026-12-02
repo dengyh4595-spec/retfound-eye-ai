@@ -34,6 +34,11 @@ DEFAULT_CKPT = HERE / "checkpoints" / "stage2_seed42_best.pt"
 DEFAULT_THR = HERE / "thresholds.json"
 DEFAULT_CAL = HERE / "calibration.json"
 
+try:  # 作为包导入
+    from .gradcam import CropMeta
+except ImportError:  # 作为脚本直接运行
+    from gradcam import CropMeta
+
 
 class CFP9Head(nn.Module):
     """9-label head; identical definition to src/head.py."""
@@ -123,14 +128,19 @@ def build_model(ckpt_path: Path, retfound_dir: Path, device, encoder_ckpt: Path 
     return base.to(device).eval(), ckpt, source
 
 
-def crop_fundus(img: np.ndarray) -> np.ndarray:
-    """Byte-for-byte logic of scripts/02_preprocess.py (AutoMorph fallback)."""
+def crop_fundus_with_meta(img: np.ndarray) -> tuple[np.ndarray, CropMeta]:
+    """Byte-for-byte logic of scripts/02_preprocess.py (AutoMorph fallback).
+
+    额外返回原图坐标系下的 crop bbox 元信息（左上原点、左闭右开）。
+    """
     h, w = img.shape[:2]
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
     mask = (gray > 10).astype(np.uint8) * 255
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     crop, coverage = img, 0.0
+    x0, y0, x1, y1 = 0, 0, w, h
+    is_fallback = False
     if contours:
         contour = max(contours, key=cv2.contourArea)
         x, y, cw, ch = cv2.boundingRect(contour)
@@ -143,8 +153,27 @@ def crop_fundus(img: np.ndarray) -> np.ndarray:
     if crop.size == 0 or coverage < 0.30:
         side = min(h, w)
         y0, x0 = (h - side) // 2, (w - side) // 2
+        x1, y1 = x0 + side, y0 + side
         crop = img[y0:y0 + side, x0:x0 + side]
-    return cv2.resize(crop, (256, 256), interpolation=cv2.INTER_CUBIC)
+        is_fallback = True
+    resized = cv2.resize(crop, (256, 256), interpolation=cv2.INTER_CUBIC)
+    meta = CropMeta(
+        orig_h=h,
+        orig_w=w,
+        x0=int(x0),
+        y0=int(y0),
+        x1=int(x1),
+        y1=int(y1),
+        crop_hw=(int(x1 - x0), int(y1 - y0)),
+        resize_hw=(256, 256),
+        is_center_fallback=bool(is_fallback),
+    )
+    return resized, meta
+
+
+def crop_fundus(img: np.ndarray) -> np.ndarray:
+    """Byte-for-byte logic of scripts/02_preprocess.py (AutoMorph fallback)."""
+    return crop_fundus_with_meta(img)[0]
 
 
 def transform_image(image_path: Path, preprocessed: bool) -> torch.Tensor:

@@ -57,3 +57,30 @@
 
 - 开发入口使用了内置的 `huawei-cloud-codearts-coding` 技能获取沙箱/预览规范。
 - 未调用任何「云开通 / 部署」类 Skill；不存在虚构调用记录。
+## 8. H2-A Grad-CAM 服务与热力图质量门禁
+
+### 本轮目标
+在 `model_service` 实现 Grad-CAM 推理侧扩展（`/v1/explain`），只做推理、不动权重，并对热力图建立可追溯的质量门禁。
+
+### 改动文件
+- 新增 `model_service/gradcam.py`：Grad-CAM 封装、`CropMeta`、质量门禁 `evaluate_cam_quality` / `neighbor_correlation`。
+- 改 `model_service/main.py`：新增 `/v1/explain` 与统一口径的 `_build_labels`；加载时 `del ckpt + gc.collect()` 修复 8G 卡首次 CUDA 分配 OOM。
+- 改 `model_service/predict.py`：新增 `crop_fundus_with_meta()`（保留 `crop_fundus()` 原签名）。
+- 改 `model_service/preprocess.yaml`：补写遗漏的 `crop_fundus` 步骤。
+- 改 `model_service/requirements.txt`：`grad-cam==1.5.5`、`ttach==0.0.3`。
+- 新增 `model_service/tests/test_explain.py`、`docs/heatmap.md`。
+
+### 关键工程决策（经与用户确认）
+- 8GB 显存下“单次 forward + retain_graph + 3 次 backward”会随机 OOM；改为**每标签独立 forward + backward(retain_graph=False)，算完即释放**，峰值显存降到 0.6GB 级。
+- 判定“热力图有没有内容”用**归一化后 `norm_std`**，raw_std 仅作参考打印，不作门禁。
+- 质量门禁：G1 非全黑（硬失败）、G2 `norm_std>=0.05`、G3 `neighbor_corr>=0.30`、G4 两两相关 `>0.98` 记 warning（不阻断）。
+
+### 测试与验证（真实结果）
+- 快速子集：`python -m pytest model_service/tests/test_explain.py -k "not real and not peak"` → **8 passed, 4 deselected**（numpy 1.26.4）。
+- 真实子集：`... -k "real or peak"` → **4 passed**，parity logits 一致，3 张热力图全 PASS：
+  - retinal_det：norm_std=0.2985，neighbor_corr=0.7181
+  - glaucoma：norm_std=0.1736，neighbor_corr=0.5237
+  - normal：norm_std=0.2619，neighbor_corr=0.7049
+  - peak_vram_gb=0.613，per_cam_ms≈184，单图体积≈333KB，pairwise_corr 无 >0.98。
+- 全量 `model_service/tests` → **12 passed, 1 failed**；唯一失败 `test_api.py::test_health_and_predict_contract` 为沙箱禁止 `127.0.0.1` 网络（`WinError 10051`，发生在 TestClient 建 localhost socketpair 时），与本次改动无关。
+- 提交信息：`[codearts] H2-A heatmap quality gate fix`。
