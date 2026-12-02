@@ -179,7 +179,7 @@ export function ReportPage() {
   if (!task || !result) return null;
 
   const original = findArtifact(result.image_artifacts, "original");
-  const heatmap = findArtifact(result.image_artifacts, "heatmap");
+  const heatmaps = result.image_artifacts.filter((a) => a.type === "heatmap");
   const segmentation = findArtifact(result.image_artifacts, "segmentation");
   const evidenceMap = new Map(result.evidence.map((e) => [e.id, e]));
   const selected: Evidence | undefined = evidenceMap.get(selectedEvidence);
@@ -254,8 +254,50 @@ export function ReportPage() {
             <div className="card-header">
               <h3>原始图像与图像证据</h3>
             </div>
-            <ImageViewer original={original} heatmap={heatmap} segmentation={segmentation} />
+            <ImageViewer original={original} heatmaps={heatmaps} segmentation={segmentation} />
           </div>
+
+          {heatmaps.length > 0 ? (
+            heatmaps.map((h) => (
+              <div className="card card-pad" key={h.id}>
+                <div className="section-title">
+                  <span className="dot" />
+                  模型关注区域（Grad-CAM）
+                </div>
+                <div className="row" style={{ marginBottom: 6 }}>
+                  <b>{h.label_zh || h.label || "热力图"}</b>
+                  {h.label && <span className="mono hint">{h.label}</span>}
+                  {h.exploratory && <span className="badge badge-warn">exploratory</span>}
+                  {h.probability != null && h.probability < 0.5 && (
+                    <span className="badge badge-warn">低置信</span>
+                  )}
+                  {h.is_mock && <span className="badge badge-mock">模拟</span>}
+                </div>
+                <div className="hint">
+                  概率 {h.probability == null ? "—" : h.probability.toFixed(3)}
+                  {" · "}阈值 τ=
+                  {h.threshold_probability == null ? "—" : h.threshold_probability.toFixed(3)}
+                  {" · "}方法 {h.method_detail || h.method || "Grad-CAM"}
+                </div>
+                {h.note && (
+                  <div className="warn-text" style={{ marginTop: 6 }}>
+                    {h.note}
+                  </div>
+                )}
+                <div className="warn-text" style={{ marginTop: 8 }}>
+                  Grad-CAM 表示模型关注区域，不是病灶分割，不能测量病灶面积。
+                </div>
+              </div>
+            ))
+          ) : (
+            <div className="card card-pad">
+              <div className="section-title">
+                <span className="dot" />
+                模型关注区域（Grad-CAM）
+              </div>
+              <div className="warn-text">未生成解释：本次未产出 Grad-CAM 热力图，不显示占位图。</div>
+            </div>
+          )}
 
           <div className="card card-pad">
             <div className="section-title">

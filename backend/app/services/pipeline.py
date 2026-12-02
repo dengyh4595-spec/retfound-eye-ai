@@ -65,9 +65,40 @@ class AnalysisPipeline:
         self._step(db, task, "图像质量检查")
         quality = self.quality.analyze(image_path)
 
-        # 2) 分类模型（失败即中止整任务）
+        # 2) 图像解释（可选，优先）：real 模式直接用 /v1/explain 返回的 labels 作为预测，
+        #    happy path 只调用一次模型服务；失败/未配置时不伪造任何图像产物。
+        explain_artifacts: list[Artifact] = []
+        structural_metrics = None
+        prediction: Prediction | None = None
+        if settings.explain_enabled:
+            self._step(db, task, "生成图像解释与证据")
+            try:
+                explain_artifacts, structural_metrics, explain_status, prediction = self.explain.explain(
+                    image_path, size, task.id, storage
+                )
+            except AppError as exc:
+                if exc.code == "service_not_configured":
+                    explain_status = ModuleStatus(
+                        name="explainability",
+                        status=ModuleState.missing,
+                        message="图像解释服务未配置；不生成热力图、分割图或结构指标。",
+                    )
+                else:
+                    explain_status = ModuleStatus(
+                        name="explainability", status=ModuleState.failed, message=exc.message
+                    )
+        else:
+            explain_status = ModuleStatus(
+                name="explainability",
+                status=ModuleState.missing,
+                message="图像解释已关闭；不生成热力图或分割图。",
+                reason="explain_disabled",
+            )
+
+        # 3) 分类模型（必需，失败即中止整任务）：优先使用解释服务返回的 labels
         self._step(db, task, "调用分类模型")
-        prediction: Prediction = self.retfound.predict(image_path, task.eye_side)
+        if prediction is None:
+            prediction = self.retfound.predict(image_path, task.eye_side)
 
         module_statuses: list[ModuleStatus] = [
             ModuleStatus(
@@ -80,28 +111,8 @@ class AnalysisPipeline:
                 ),
             ),
             ModuleStatus(name="quality", status=quality.status, message=quality.message),
+            explain_status,
         ]
-
-        # 3) 图像解释（可选）
-        self._step(db, task, "生成图像解释与证据")
-        explain_artifacts: list[Artifact] = []
-        structural_metrics = None
-        try:
-            explain_artifacts, structural_metrics, explain_status = self.explain.explain(
-                image_path, size, task.id, storage
-            )
-        except AppError as exc:
-            if exc.code == "service_not_configured":
-                explain_status = ModuleStatus(
-                    name="explainability",
-                    status=ModuleState.missing,
-                    message="图像解释服务未配置；不生成热力图、分割图或结构指标。",
-                )
-            else:
-                explain_status = ModuleStatus(
-                    name="explainability", status=ModuleState.failed, message=exc.message
-                )
-        module_statuses.append(explain_status)
 
         # 4) 知识检索（可选）
         self._step(db, task, "检索知识图谱")
@@ -160,11 +171,17 @@ class AnalysisPipeline:
             )
         )
         for art in explain_artifacts:
+            if art.type == "heatmap":
+                ev_id = f"{task.id}-ev-heatmap-{art.label}" if art.label else f"{task.id}-ev-heatmap"
+                ev_title = f"模型关注区域（{art.label_zh}）" if art.label_zh else "模型关注区域（热力图）"
+            else:
+                ev_id = f"{task.id}-ev-{art.type}"
+                ev_title = "分割轮廓"
             evidence.append(
                 Evidence(
-                    id=f"{task.id}-ev-{art.type}",
+                    id=ev_id,
                     type="image_evidence",
-                    title="模型关注区域（热力图）" if art.type == "heatmap" else "分割轮廓",
+                    title=ev_title,
                     description=art.note or art.method,
                     artifact_id=art.id,
                     is_mock=art.is_mock,
@@ -222,6 +239,11 @@ class AnalysisPipeline:
             )
         model_evidence_artifact = next((a for a in explain_artifacts if a.type == "heatmap"), None)
         if model_evidence_artifact and kb.primary_concept_id:
+            heat_ev_id = (
+                f"{task.id}-ev-heatmap-{model_evidence_artifact.label}"
+                if model_evidence_artifact.label
+                else f"{task.id}-ev-heatmap"
+            )
             knowledge_nodes.append(
                 KnowledgeNode(
                     id=f"{task.id}-kn-heat",
@@ -237,7 +259,7 @@ class AnalysisPipeline:
                     source=f"{task.id}-kn-heat",
                     target=model_node_id,
                     label="图像证据",
-                    evidence_id=f"{task.id}-ev-heatmap",
+                    evidence_id=heat_ev_id,
                     is_mock=model_evidence_artifact.is_mock,
                 )
             )

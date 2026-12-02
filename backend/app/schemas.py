@@ -60,7 +60,11 @@ class Source(BaseModel):
 
 
 class Artifact(BaseModel):
-    """图像附件：通过受控接口访问，携带尺寸与对齐/变换信息。"""
+    """图像附件：通过受控接口访问，携带尺寸与对齐/变换信息。
+
+    热力图可携带所属标签与置信信息；`transform` 内可放 crop bbox
+    （orig_w/orig_h/x0/y0/x1/y1，原图坐标），供前端按区域叠加。
+    """
 
     id: str
     type: Literal["original", "heatmap", "segmentation"]
@@ -68,10 +72,18 @@ class Artifact(BaseModel):
     width: int
     height: int
     align: str = "same_canvas_as_original"
-    transform: dict[str, float] = Field(default_factory=dict)
+    transform: dict[str, float | int | bool] = Field(default_factory=dict)
     method: str
     is_mock: bool = True
     note: str | None = None
+    # 热力图标签元信息（默认 None，保证旧数据反序列化不炸）
+    label: str | None = None
+    label_zh: str | None = None
+    probability: float | None = None
+    calibrated_probability: float | None = None
+    threshold_probability: float | None = None
+    exploratory: bool = False
+    method_detail: str | None = None
 
 
 class Evidence(BaseModel):
@@ -164,6 +176,7 @@ class ModuleStatus(BaseModel):
     name: str
     status: ModuleState
     message: str = ""
+    reason: str | None = None
 
 
 class AnalysisResult(BaseModel):

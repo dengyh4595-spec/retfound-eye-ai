@@ -84,3 +84,71 @@
   - peak_vram_gb=0.613，per_cam_ms≈184，单图体积≈333KB，pairwise_corr 无 >0.98。
 - 全量 `model_service/tests` → **12 passed, 1 failed**；唯一失败 `test_api.py::test_health_and_predict_contract` 为沙箱禁止 `127.0.0.1` 网络（`WinError 10051`，发生在 TestClient 建 localhost socketpair 时），与本次改动无关。
 - 提交信息：`[codearts] H2-A heatmap quality gate fix`。
+## 9. H2-B 热力图展示链路（后端装配 + 前端叠加）
+
+### 本轮目标
+把 `model_service` 已产出的多张 Grad-CAM 热力图（`/v1/explain`）接入后端报告装配与前端展示：
+报告页可按标签切换查看真实热力图，并默认关闭模拟产物，避免 mock 合成图冒充真实解释。
+**本轮只改 `backend/` 与 `frontend/`，`model_service` 未改动。**
+
+### 契约变更（这是主动变更，不是迁就实现）
+- **默认关闭模拟产物**：新增 `allow_mock_artifacts=False`。默认配置下报告 `image_artifacts`
+  只含 `original`，`heatmap` 数量为 0，`explainability` 模块状态 `reason="mock_artifacts_disabled"`。
+  这是有意的契约变更——不允许 mock 合成图顶替真实解释；旧行为由显式开关完整保留覆盖。
+- **新增 `heatmap_display_min_prob=0.15`**：只对 `positive=true` 且 `calibrated_probability >= 0.15`
+  的标签生成热力图；`labels[]` 9 个概率仍全量返回、不参与过滤；该值只决定“是否渲染热力图”，
+  **不参与阳性判定，也不写入 `thresholds.json`**。
+- **pipeline happy path 只调 `/v1/explain` 一次**，用其 `labels` 作为本次预测；仅在 explain 失败/超时时
+  回退 `/v1/predict`，此时 `heatmaps` 置空并写 `reason`，**不允许任何 mock 图补位**。
+- `access_path` 始终为相对路径，**不暴露服务器绝对路径**。
+
+### 改动文件
+- 后端：`config.py`（4 个开关/参数）、`schemas.py`（Artifact 扩展 label 等字段、ModuleStatus 增 reason）、
+  `services/retfound.py`（抽出 `parse_prediction`）、`services/explainability.py`（重写，按标签/概率/上限过滤并装配）、
+  `services/pipeline.py`（调用顺序与证据 id）、`services/report.py`（find-1 及说明文案按有无热力图条件化，保留 find-1 结构）。
+- 前端：`types/index.ts`、`components/ImageViewer.tsx`（标签切换 + 整图叠加，无图时明确提示不显示占位图）、
+  `pages/ReportPage.tsx`（逐张热力图卡片 + 无图卡片）。
+- 测试：`tests/test_api.py`（`test_full_flow` 按新契约改写、新增 `test_mock_artifacts_enabled` 与
+  `test_real_explain_pipeline_multi_heatmap`）、`tests/test_services.py`（新增多热力图与阈值用例）。
+
+### 测试与验证（真实结果）
+- `backend/tests/test_services.py` → **5 passed**（含新增 `test_real_explain_multiple_heatmaps_and_threshold`：
+  `[a.label ...] == ["dr","glaucoma"]`、`id=="tid-heatmap-dr"`、`transform["orig_w"]==800`、`status ok`）。
+- **沙箱环境限制**：`backend/tests/test_api.py` 的 13 个用例在本沙箱全部
+  `OSError: [WinError 10051]`（`TestClient` 建立 localhost socketpair 被禁，发生在任何业务代码之前），
+  属环境问题、非代码问题。**该组 API 用例需在非沙箱环境运行**；`model_service/tests/test_api.py` 同理。
+- 为在沙箱内仍验证 API 接线，另写一次性 ASGI 直连脚本（`httpx.ASGITransport`，绕开 socketpair，
+  **不修改仓库测试**，运行后删除），复现三个核心用例并全部通过：
+  - 默认关闭 mock 产物：`types=={"original"}`、heatmap 计数 0、`reason=="mock_artifacts_disabled"`、证据无悬空引用。
+  - `allow_mock_artifacts=true`：`{original,heatmap,segmentation}` 齐全、256×256、热力图附件 `200 image/png` 非空。
+  - real explain 多热力图：`mode=="real"`、2 张、`label∈{dr,glaucoma}`、768×512、`access_path` 无 `/data/`、
+    `*-ev-heatmap-*` 证据存在、附件 `200 image/png` 非空。
+- 前端 `npm run build` → **通过**（`tsc --noEmit` 无错）：
+  ```
+  ✓ 630 modules transformed.
+  dist/index.html                     0.47 kB │ gzip:   0.38 kB
+  dist/assets/index-BEgRswqv.css     16.18 kB │ gzip:   3.98 kB
+  dist/assets/index-CGPKzq70.js   1,250.48 kB │ gzip: 415.72 kB
+  ✓ built in 12.03s
+  ```
+  （仅有常规 chunk >500 kB 提示，属提示不影响运行。）
+
+### 端到端与截图（环境受限说明）
+- 沙箱禁止 localhost 跨进程 socket：`uvicorn` 启动即在 `_make_self_pipe` 阶段
+  `OSError: [WinError 10051]`，早于业务代码。因此无法启动 `model_service`/`backend`，
+  也无法用 headless 浏览器访问 `127.0.0.1` → **真实跨进程端到端与 `docs/img/heatmap-ui.png`
+  截图在本沙箱不可行**。按约定退方案 A：以“生产构建产物 + 上述进程内 real 接线验证 + 文字说明”
+  替代，**不伪造截图**。
+- 另：`.env` 中 `EXPLAINABILITY_BASE_URL` 被注释，真实 explain 端到端需显式设置该环境变量。
+
+### 耗时口径说明（per_cam_ms=183.9 vs 表格 56ms）
+- `per_cam_ms=183.9` 的真实口径见 `model_service/tests/test_explain.py`：
+  `per_cam_ms = elapsed * 1000 / len(heatmaps)`，其中 `elapsed` 是**整次 `/v1/explain` 请求的总耗时**，
+  含视野裁剪预处理、每个标签一次 forward + backward、质量门禁统计、热力图上色与 PNG 编码，
+  再除以热力图张数。它是“**每张 CAM 的综合摊销耗时**”，不是纯推理时延。
+- 表格中的 `56ms` 若指 `/v1/predict` 的**单次纯 forward 推理**（不含 backward、不含 CAM 计算、
+  不含 PNG 编码、不含多标签摊销），则二者测量对象不同、**不可直接比较，也不矛盾**。
+  该 `56ms` 的测量上下文本仓库无留档，引用前应以实测命令复核。
+
+### 提交信息
+`[codearts] H2-B heatmap display`

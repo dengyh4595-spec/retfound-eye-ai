@@ -3,6 +3,8 @@
 - mock：返回固定、可复现的 9 标签演示结果，不根据文件名或像素内容推断疾病。
 - real：调用本地 model_service 的 /v1/predict，严格校验 9 标签顺序与输出结构；
   未配置端点时明确报错，绝不回退 mock。
+
+`parse_prediction` 同时供 /v1/explain 复用：两者共用同一套 9 标签契约口径。
 """
 
 from __future__ import annotations
@@ -49,6 +51,74 @@ def _mock_scores() -> dict[str, float]:
         "retinal_det": 0.01,
         "retinitis_pig": 0.01,
     }
+
+
+def parse_prediction(body: dict) -> Prediction:
+    """由 model_service 响应（predict / explain 共用）构造 Prediction。
+
+    严格校验 9 标签顺序与 positive_labels 一致性，失败抛 ValueError。
+    """
+    raw_labels = body.get("labels")
+    if not isinstance(raw_labels, list) or len(raw_labels) != len(CFP9_LABELS):
+        raise ValueError("labels must contain exactly 9 entries")
+    if [str(x.get("code")) for x in raw_labels] != CFP9_LABELS:
+        raise ValueError("label order mismatch")
+
+    labels: list[LabelPrediction] = []
+    positive_from_labels: list[str] = []
+    scores: dict[str, float] = {}
+    for item in raw_labels:
+        code = str(item["code"])
+        p_cal = float(item["calibrated_probability"])
+        positive = bool(item["positive"])
+        if not 0.0 <= p_cal <= 1.0:
+            raise ValueError(f"invalid probability for {code}")
+        labels.append(
+            LabelPrediction(
+                code=code,
+                label=str(item.get("label") or CFP9_LABEL_ZH[code]),
+                raw_logit=float(item["raw_logit"]),
+                probability=float(item["probability"]),
+                calibrated_probability=p_cal,
+                threshold_logit=float(item["threshold_logit"]),
+                threshold_probability=float(item["threshold_probability"]),
+                positive=positive,
+                exploratory=bool(item.get("exploratory", code == "csc")),
+            )
+        )
+        scores[code] = p_cal
+        if positive:
+            positive_from_labels.append(code)
+
+    declared_positive = [str(x) for x in (body.get("positive_labels") or [])]
+    if declared_positive != positive_from_labels:
+        raise ValueError("positive_labels is inconsistent with label decisions")
+
+    summary = body.get("summary") or {}
+    class_code = str(summary.get("class_code") or "multi_label_positive")
+    class_label = str(summary.get("class_label") or "多标签模型输出")
+    score = body.get("score")
+    return Prediction(
+        class_code=class_code,
+        class_label=class_label,
+        score=float(score) if score is not None else None,
+        score_meaning=str(
+            body.get(
+                "score_meaning",
+                "9 个标签独立输出；总览分数仅用于展示，不等同于整体患病概率",
+            )
+        ),
+        class_scores=scores,
+        task_type="multi_label",
+        labels=labels,
+        positive_labels=positive_from_labels,
+        model_name=str(body.get("model_name") or "CFP9-RETFound-Stage2"),
+        model_version=str(body.get("model_version") or "cfp9-v1-stage2-seed42"),
+        decision_rule=str(
+            body.get("decision_rule", "positive = raw_logit > threshold_logit")
+        ),
+        is_mock=False,
+    )
 
 
 class RetFoundService:
@@ -122,67 +192,7 @@ class RetFoundService:
             ) from exc
 
         try:
-            raw_labels = body.get("labels")
-            if not isinstance(raw_labels, list) or len(raw_labels) != len(CFP9_LABELS):
-                raise ValueError("labels must contain exactly 9 entries")
-            if [str(x.get("code")) for x in raw_labels] != CFP9_LABELS:
-                raise ValueError("label order mismatch")
-
-            labels: list[LabelPrediction] = []
-            positive_from_labels: list[str] = []
-            scores: dict[str, float] = {}
-            for item in raw_labels:
-                code = str(item["code"])
-                p_cal = float(item["calibrated_probability"])
-                positive = bool(item["positive"])
-                if not 0.0 <= p_cal <= 1.0:
-                    raise ValueError(f"invalid probability for {code}")
-                labels.append(
-                    LabelPrediction(
-                        code=code,
-                        label=str(item.get("label") or CFP9_LABEL_ZH[code]),
-                        raw_logit=float(item["raw_logit"]),
-                        probability=float(item["probability"]),
-                        calibrated_probability=p_cal,
-                        threshold_logit=float(item["threshold_logit"]),
-                        threshold_probability=float(item["threshold_probability"]),
-                        positive=positive,
-                        exploratory=bool(item.get("exploratory", code == "csc")),
-                    )
-                )
-                scores[code] = p_cal
-                if positive:
-                    positive_from_labels.append(code)
-
-            declared_positive = [str(x) for x in (body.get("positive_labels") or [])]
-            if declared_positive != positive_from_labels:
-                raise ValueError("positive_labels is inconsistent with label decisions")
-
-            summary = body.get("summary") or {}
-            class_code = str(summary.get("class_code") or "multi_label_positive")
-            class_label = str(summary.get("class_label") or "多标签模型输出")
-            score = body.get("score")
-            return Prediction(
-                class_code=class_code,
-                class_label=class_label,
-                score=float(score) if score is not None else None,
-                score_meaning=str(
-                    body.get(
-                        "score_meaning",
-                        "9 个标签独立输出；总览分数仅用于展示，不等同于整体患病概率",
-                    )
-                ),
-                class_scores=scores,
-                task_type="multi_label",
-                labels=labels,
-                positive_labels=positive_from_labels,
-                model_name=str(body.get("model_name") or "CFP9-RETFound-Stage2"),
-                model_version=str(body.get("model_version") or "cfp9-v1-stage2-seed42"),
-                decision_rule=str(
-                    body.get("decision_rule", "positive = raw_logit > threshold_logit")
-                ),
-                is_mock=False,
-            )
+            return parse_prediction(body)
         except (KeyError, TypeError, ValueError) as exc:
             raise AppError(
                 "model_service_invalid",

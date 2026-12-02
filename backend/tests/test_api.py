@@ -85,9 +85,12 @@ def test_full_flow(client, auth, valid_png, run_task):
     assert data["structural_metrics"]["cup_disc_ratio"] is None
     assert data["quality_result"]["status"] == "not_integrated"
 
-    # 附件：原图 + 模拟热力图 + 模拟分割
+    # 附件：契约变更——默认关闭模拟产物，只返回原图，heatmap 数量为 0
     types = {a["type"] for a in data["image_artifacts"]}
-    assert {"original", "heatmap", "segmentation"} <= types
+    assert types == {"original"}
+    assert sum(1 for a in data["image_artifacts"] if a["type"] == "heatmap") == 0
+    explain_mod = next(m for m in data["module_statuses"] if m["name"] == "explainability")
+    assert explain_mod["reason"] == "mock_artifacts_disabled"
     for a in data["image_artifacts"]:
         assert a["width"] == 256 and a["height"] == 256
         assert "/data/" not in a["access_path"]
@@ -106,18 +109,42 @@ def test_full_flow(client, auth, valid_png, run_task):
     assert names["quality"] == "not_integrated"
     assert names["retfound"] == "mock"
 
-    # 5) 受控访问附件
-    heat = next(a for a in data["image_artifacts"] if a["type"] == "heatmap")
-    art = client.get(f"{API}/analyses/{task_id}/artifacts/{heat['id']}", headers=auth)
-    assert art.status_code == 200
-    assert art.headers["content-type"].startswith("image/png")
-    assert len(art.content) > 0
+    # 5) 默认未生成热力图：不存在可访问的 heatmap 附件
+    assert all(a["type"] != "heatmap" for a in data["image_artifacts"])
 
     # 6) 受控访问原图 + 缩略图
     img = client.get(f"{API}/images/{image_id}/file", headers=auth)
     assert img.status_code == 200
     thumb = client.get(f"{API}/images/{image_id}/file?thumb=1", headers=auth)
     assert thumb.status_code == 200
+
+
+def test_mock_artifacts_enabled(client, auth, valid_png, run_task, monkeypatch):
+    """契约：显式开启 allow_mock_artifacts 后，恢复原图+热力图+分割图的旧行为覆盖。"""
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "allow_mock_artifacts", True)
+
+    up = _upload(client, auth, valid_png, eye_side="right")
+    assert up.status_code == 201, up.text
+    image_id = up.json()["id"]
+    task_id = client.post(
+        f"{API}/analyses", json={"image_id": image_id, "eye_side": "right"}, headers=auth
+    ).json()["id"]
+    run_task(task_id)
+
+    data = client.get(f"{API}/analyses/{task_id}/result", headers=auth).json()
+    types = {a["type"] for a in data["image_artifacts"]}
+    assert {"original", "heatmap", "segmentation"} <= types
+    for a in data["image_artifacts"]:
+        assert a["width"] == 256 and a["height"] == 256
+        assert "/data/" not in a["access_path"]
+
+    heat = next(a for a in data["image_artifacts"] if a["type"] == "heatmap")
+    art = client.get(f"{API}/analyses/{task_id}/artifacts/{heat['id']}", headers=auth)
+    assert art.status_code == 200
+    assert art.headers["content-type"].startswith("image/png")
+    assert len(art.content) > 0
 
 
 def test_history_persists_and_filter(client, auth, valid_png, run_task):
@@ -292,4 +319,109 @@ def test_real_model_with_missing_optional_modules_degrades(
     assert data["report_sections"]
     assert data["findings"]
     assert data["structural_metrics"] is None
+
+def test_real_explain_pipeline_multi_heatmap(client, auth, valid_png, run_task, monkeypatch):
+    """进程内 real 接线：/v1/explain 返回多热力图时，pipeline 正确组装附件与证据。
+
+    说明：沙箱禁止 localhost 跨进程 HTTP（WinError 10051），无法启动真实
+    model_service；此处用符合 /v1/explain 契约的响应验证后端接线（多热力图数量、
+    label、证据 id、受控访问），不涉及 GPU 推理。
+    """
+    import base64
+
+    import httpx
+
+    from app.config import settings
+    from app.services.retfound import CFP9_LABELS
+
+    monkeypatch.setattr(settings, "run_mode", "real")
+    monkeypatch.setattr(settings, "explainability_base_url", "http://model-service.test")
+    monkeypatch.setattr(settings, "retfound_base_url", "http://model-service.test")
+    monkeypatch.setattr(settings, "knowledge_base_url", None)
+    monkeypatch.setattr(settings, "report_base_url", None)
+
+    positives = ("dr", "glaucoma")
+    labels = []
+    for code in CFP9_LABELS:
+        positive = code in positives
+        labels.append(
+            {
+                "code": code,
+                "label": code,
+                "raw_logit": 1.0 if positive else -1.0,
+                "probability": 0.6 if positive else 0.1,
+                "calibrated_probability": 0.6 if positive else 0.1,
+                "threshold_logit": 0.2,
+                "threshold_probability": 0.55,
+                "positive": positive,
+                "exploratory": code == "csc",
+            }
+        )
+
+    def _hm(code):
+        return {
+            "label": code,
+            "label_zh": code,
+            "probability": 0.6,
+            "calibrated_probability": 0.6,
+            "threshold_probability": 0.55,
+            "exploratory": code == "csc",
+            "width": 768,
+            "height": 512,
+            "method": "Grad-CAM (blocks[-1].norm1)",
+            "note": "Grad-CAM 表示模型关注区域，不是病灶分割。",
+            "meta": {
+                "crop_bbox": {
+                    "orig_w": 256,
+                    "orig_h": 256,
+                    "x0": 0,
+                    "y0": 0,
+                    "x1": 256,
+                    "y1": 256,
+                }
+            },
+            "png_base64": base64.b64encode(b"fake-png").decode(),
+        }
+
+    body = {
+        "labels": labels,
+        "positive_labels": list(positives),
+        "heatmaps": [_hm("dr"), _hm("glaucoma")],
+    }
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return body
+
+    monkeypatch.setattr(httpx, "post", lambda *args, **kwargs: FakeResponse())
+
+    up = _upload(client, auth, valid_png)
+    image_id = up.json()["id"]
+    task_id = client.post(
+        f"{API}/analyses", json={"image_id": image_id}, headers=auth
+    ).json()["id"]
+    run_task(task_id)
+
+    data = client.get(f"{API}/analyses/{task_id}/result", headers=auth).json()
+    assert data["mode"] == "real"
+    heatmaps = [a for a in data["image_artifacts"] if a["type"] == "heatmap"]
+    assert len(heatmaps) == 2
+    assert {h["label"] for h in heatmaps} == {"dr", "glaucoma"}
+    assert all(h["width"] == 768 and h["height"] == 512 for h in heatmaps)
+    assert all(
+        h["access_path"].startswith("/api/v1/") and "/data/" not in h["access_path"]
+        for h in heatmaps
+    )
+
+    ev_ids = {e["id"] for e in data["evidence"]}
+    assert f"{task_id}-ev-heatmap-dr" in ev_ids
+    assert f"{task_id}-ev-heatmap-glaucoma" in ev_ids
+
+    art = client.get(f"{API}/analyses/{task_id}/artifacts/{heatmaps[0]['id']}", headers=auth)
+    assert art.status_code == 200
+    assert art.headers["content-type"].startswith("image/png")
+    assert len(art.content) > 0
 

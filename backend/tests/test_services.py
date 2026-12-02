@@ -115,3 +115,98 @@ def test_retfound_real_parses_nine_label_contract(tmp_path, monkeypatch):
         settings.run_mode = old_mode
         settings.retfound_base_url = old_url
 
+def test_real_explain_multiple_heatmaps_and_threshold(tmp_path, monkeypatch):
+    """真实 explain：保留多张阳性热力图，过滤低阈值与非阳性标签，解析 crop bbox。"""
+    import base64
+
+    import httpx
+
+    from app.services.retfound import CFP9_LABELS
+    from app.services.storage import get_storage
+
+    old_mode, old_url = settings.run_mode, settings.explainability_base_url
+    old_min = settings.heatmap_display_min_prob
+    settings.run_mode = "real"
+    settings.explainability_base_url = "http://model-service.test"
+    settings.heatmap_display_min_prob = 0.15
+
+    positives = ("dr", "glaucoma", "retinal_det")
+    labels = []
+    for code in CFP9_LABELS:
+        positive = code in positives
+        labels.append(
+            {
+                "code": code,
+                "label": code,
+                "raw_logit": 1.0 if positive else -1.0,
+                "probability": 0.6 if positive else 0.1,
+                "calibrated_probability": 0.6 if positive else 0.1,
+                "threshold_logit": 0.2,
+                "threshold_probability": 0.55,
+                "positive": positive,
+                "exploratory": code == "csc",
+            }
+        )
+
+    def _hm(code, calibrated):
+        return {
+            "label": code,
+            "label_zh": code,
+            "probability": calibrated,
+            "calibrated_probability": calibrated,
+            "threshold_probability": 0.55,
+            "exploratory": code == "csc",
+            "width": 768,
+            "height": 512,
+            "method": "Grad-CAM",
+            "note": "n",
+            "meta": {
+                "crop_bbox": {
+                    "orig_w": 800,
+                    "orig_h": 600,
+                    "x0": 10,
+                    "y0": 20,
+                    "x1": 500,
+                    "y1": 400,
+                }
+            },
+            "png_base64": base64.b64encode(b"fake-png").decode(),
+        }
+
+    body = {
+        "labels": labels,
+        "positive_labels": list(positives),
+        "heatmaps": [
+            _hm("dr", 0.60),
+            _hm("glaucoma", 0.60),
+            _hm("retinal_det", 0.10),
+            _hm("csc", 0.60),
+        ],
+    }
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return body
+
+    monkeypatch.setattr(httpx, "post", lambda *args, **kwargs: FakeResponse())
+    try:
+        artifacts, metrics, status, prediction = ExplainabilityService()._real_explain(
+            _tiny_image(tmp_path), (64, 64), "tid", get_storage()
+        )
+    finally:
+        settings.run_mode = old_mode
+        settings.explainability_base_url = old_url
+        settings.heatmap_display_min_prob = old_min
+
+    assert prediction is not None
+    assert prediction.positive_labels == list(positives)
+    assert metrics is None
+    # 多张阳性热力图保留；retinal_det(0.10<0.15) 被阈值过滤；csc 非阳性被过滤
+    assert [a.label for a in artifacts] == ["dr", "glaucoma"]
+    assert artifacts[0].id == "tid-heatmap-dr"
+    assert artifacts[0].transform["orig_w"] == 800
+    assert status.status.value == "ok"
+

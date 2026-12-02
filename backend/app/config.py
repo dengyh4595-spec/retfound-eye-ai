@@ -64,6 +64,16 @@ class Settings(BaseSettings):
     model_name: str = "CFP9-RETFound-Stage2"
     model_version: str = "cfp9-v1-stage2-seed42"
 
+    # ---- 图像解释 ----
+    explain_enabled: bool = True
+    # mock 模式是否允许生成模拟热力图/分割图；默认关闭，真实产物优先。
+    allow_mock_artifacts: bool = False
+    # 最多渲染几张热力图（与 model_service top-3 对齐）。
+    gradcam_max_cams: int = 3
+    # 只决定是否渲染热力图：calibrated_probability < 该值的标签不出图。
+    # 不参与阳性判定，也不写入 thresholds.json。
+    heatmap_display_min_prob: float = 0.15
+
     # ---- 真实服务端点（real 模式必填）----
     retfound_base_url: str | None = None
     retfound_api_key: str | None = None

@@ -4,15 +4,16 @@ import type { Artifact } from "../types";
 
 interface Props {
   original: Artifact | undefined;
-  heatmap: Artifact | undefined;
+  heatmaps: Artifact[];
   segmentation: Artifact | undefined;
 }
 
-export function ImageViewer({ original, heatmap, segmentation }: Props) {
+export function ImageViewer({ original, heatmaps, segmentation }: Props) {
   const [zoom, setZoom] = useState(1);
   const [showHeat, setShowHeat] = useState(true);
   const [showSeg, setShowSeg] = useState(false);
   const [opacity, setOpacity] = useState(0.6);
+  const [activeLabel, setActiveLabel] = useState("");
 
   if (!original) {
     return (
@@ -23,6 +24,9 @@ export function ImageViewer({ original, heatmap, segmentation }: Props) {
   }
 
   const clamp = (z: number) => Math.min(3, Math.max(1, z));
+  const hasHeat = heatmaps.length > 0;
+  const activeHeat = heatmaps.find((h) => (h.label || "") === activeLabel) ?? heatmaps[0];
+  const heatLabel = (h: Artifact) => h.label_zh || h.label || "热力图";
 
   return (
     <div>
@@ -39,17 +43,32 @@ export function ImageViewer({ original, heatmap, segmentation }: Props) {
           </button>
         </div>
 
-        <label className="toggle" style={{ opacity: heatmap ? 1 : 0.5 }}>
+        <label className="toggle" style={{ opacity: hasHeat ? 1 : 0.5 }}>
           <input
             type="checkbox"
-            checked={showHeat && !!heatmap}
-            disabled={!heatmap}
+            checked={showHeat && hasHeat}
+            disabled={!hasHeat}
             onChange={(e) => setShowHeat(e.target.checked)}
           />
           模型关注区域
         </label>
 
-        {heatmap && showHeat && (
+        {hasHeat && (
+          <div className="heatmap-tabs">
+            {heatmaps.map((h) => (
+              <button
+                key={h.id}
+                className={"btn btn-sm" + (activeHeat?.id === h.id ? " btn-primary" : "")}
+                onClick={() => setActiveLabel(h.label || "")}
+                title={heatLabel(h)}
+              >
+                {heatLabel(h)}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {activeHeat && showHeat && (
           <div className="opacity-slider">
             <span>透明度</span>
             <input
@@ -76,18 +95,33 @@ export function ImageViewer({ original, heatmap, segmentation }: Props) {
       </div>
 
       <div className="viewer-stage">
-        <div className="viewer-canvas" style={{ width: "100%", transform: `scale(${zoom})` }}>
+        <div
+          className="viewer-canvas"
+          style={{ width: "100%", position: "relative", transform: `scale(${zoom})` }}
+        >
           <img src={assetUrl(original.access_path)} alt="原始眼底图像" draggable={false} style={{ width: "100%" }} />
-          {heatmap && showHeat && (
+          {activeHeat && showHeat && (
             <img
               className="viewer-overlay"
-              src={assetUrl(heatmap.access_path)}
-              alt="模型关注区域热力图"
-              style={{ opacity }}
+              src={assetUrl(activeHeat.access_path)}
+              alt={`模型关注区域热力图：${heatLabel(activeHeat)}`}
+              style={{
+                position: "absolute",
+                inset: 0,
+                width: "100%",
+                height: "100%",
+                objectFit: "fill",
+                opacity,
+              }}
             />
           )}
           {segmentation && showSeg && (
-            <img className="viewer-overlay" src={assetUrl(segmentation.access_path)} alt="分割图" style={{ opacity: 0.9 }} />
+            <img
+              className="viewer-overlay"
+              src={assetUrl(segmentation.access_path)}
+              alt="分割图"
+              style={{ position: "absolute", inset: 0, width: "100%", height: "100%", opacity: 0.9 }}
+            />
           )}
         </div>
       </div>
@@ -98,10 +132,10 @@ export function ImageViewer({ original, heatmap, segmentation }: Props) {
             <span className="sw" style={{ background: "#0e7c7b" }} />
             原始图像
           </span>
-          {heatmap && (
+          {activeHeat && (
             <span>
               <span className="sw" style={{ background: "linear-gradient(90deg,#2a7fb8,#f2c94c,#c0392b)" }} />
-              模型关注区域（热力图）
+              模型关注区域（{heatLabel(activeHeat)}）
             </span>
           )}
           {segmentation && (
@@ -111,9 +145,12 @@ export function ImageViewer({ original, heatmap, segmentation }: Props) {
             </span>
           )}
         </div>
-        {!heatmap && <div className="warn-text" style={{ marginTop: 6 }}>热力图模块尚未接入 / 暂无结果。</div>}
-        {!segmentation && <div className="warn-text">分割图模块尚未接入 / 暂无结果。</div>}
-        {heatmap?.is_mock && (
+        {!hasHeat && (
+          <div className="warn-text" style={{ marginTop: 6 }}>
+            未生成解释：本次未产出 Grad-CAM 热力图，不显示占位图。
+          </div>
+        )}
+        {activeHeat?.is_mock && (
           <div className="warn-text" style={{ marginTop: 6 }}>
             模拟热力图，仅用于界面演示，不代表模型真实关注区域，也不是已确认病灶。
           </div>

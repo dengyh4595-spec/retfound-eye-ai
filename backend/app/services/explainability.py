@@ -1,8 +1,10 @@
-"""图像解释服务适配器：热力图、分割图、结构指标。
+"""图像解释服务适配器：多标签 Grad-CAM 热力图、结构指标。
 
-- mock：用 Pillow 合成与原始图像同尺寸对齐的模拟热力图/分割图（仅供界面演示），
-  结构指标返回 null（测量模块未接入），绝不生成虚假测量值。
-- real：调用约定协议；未配置端点时明确报错。
+- real：调用 model_service 的 /v1/explain，按其 labels 构造预测，并按标签组装
+  多张热力图；默认只对「阳性且 calibrated_probability >= heatmap_display_min_prob」
+  的标签出图，最多 gradcam_max_cams 张；不合成、不补位任何图。
+- mock：仅在 allow_mock_artifacts=true 时生成模拟图；默认返回空并标注
+  reason="mock_artifacts_disabled"，结构指标保留空对象（字段为 null）。
 """
 
 from __future__ import annotations
@@ -11,7 +13,8 @@ from pathlib import Path
 
 from app.config import settings
 from app.core.errors import AppError
-from app.schemas import Artifact, ModuleState, ModuleStatus, StructuralMetrics
+from app.schemas import Artifact, ModuleState, ModuleStatus, Prediction, StructuralMetrics
+from app.services.retfound import parse_prediction
 from app.services.storage import StorageService
 from app.utils import imaging
 
@@ -24,6 +27,17 @@ _IDENTITY_TRANSFORM = {
 }
 
 
+def _bbox_transform(meta: dict) -> dict[str, float]:
+    """从 heatmap.meta.crop_bbox 提取原图坐标，供前端按区域叠加。"""
+    bbox = (meta or {}).get("crop_bbox") or {}
+    out: dict[str, float] = {}
+    for key in ("orig_w", "orig_h", "x0", "y0", "x1", "y1"):
+        val = bbox.get(key)
+        if isinstance(val, (int, float)) and not isinstance(val, bool):
+            out[key] = float(val)
+    return out
+
+
 class ExplainabilityService:
     def explain(
         self,
@@ -31,7 +45,7 @@ class ExplainabilityService:
         size: tuple[int, int],
         task_id: str,
         storage: StorageService,
-    ) -> tuple[list[Artifact], StructuralMetrics | None, ModuleStatus]:
+    ) -> tuple[list[Artifact], StructuralMetrics | None, ModuleStatus, Prediction | None]:
         if settings.run_mode == "mock":
             return self._mock_explain(size, task_id, storage)
         return self._real_explain(image_path, size, task_id, storage)
@@ -39,8 +53,24 @@ class ExplainabilityService:
     # ------------------------------------------------------------ mock
     def _mock_explain(
         self, size: tuple[int, int], task_id: str, storage: StorageService
-    ) -> tuple[list[Artifact], StructuralMetrics | None, ModuleStatus]:
+    ) -> tuple[list[Artifact], StructuralMetrics | None, ModuleStatus, Prediction | None]:
         w, h = size
+        metrics = StructuralMetrics(
+            cup_disc_ratio=None,
+            rim_area_ratio=None,
+            is_mock=True,
+            note="结构测量模块尚未接入，未生成任何杯盘比等测量值。",
+        )
+
+        if not settings.allow_mock_artifacts:
+            status = ModuleStatus(
+                name="explainability",
+                status=ModuleState.not_integrated,
+                message="未启用模拟图像产物；不生成热力图或分割图，结构测量未接入。",
+                reason="mock_artifacts_disabled",
+            )
+            return [], metrics, status, None
+
         artifacts: list[Artifact] = []
 
         # 模拟热力图
@@ -83,18 +113,12 @@ class ExplainabilityService:
             )
         )
 
-        metrics = StructuralMetrics(
-            cup_disc_ratio=None,
-            rim_area_ratio=None,
-            is_mock=True,
-            note="结构测量模块尚未接入，未生成任何杯盘比等测量值。",
-        )
         status = ModuleStatus(
             name="explainability",
             status=ModuleState.mock,
             message="热力图/分割图为模拟结果（仅界面演示）；结构测量模块未接入。",
         )
-        return artifacts, metrics, status
+        return artifacts, metrics, status, None
 
     # ------------------------------------------------------------ real
     def _real_explain(
@@ -103,7 +127,7 @@ class ExplainabilityService:
         size: tuple[int, int],
         task_id: str,
         storage: StorageService,
-    ) -> tuple[list[Artifact], StructuralMetrics | None, ModuleStatus]:
+    ) -> tuple[list[Artifact], StructuralMetrics | None, ModuleStatus, Prediction | None]:
         if not settings.explainability_base_url:
             raise AppError(
                 "service_not_configured",
@@ -137,39 +161,83 @@ class ExplainabilityService:
                 status_code=502,
             ) from exc
 
+        try:
+            prediction = parse_prediction(body)
+        except (KeyError, TypeError, ValueError) as exc:
+            raise AppError(
+                "explain_service_invalid",
+                "图像解释服务返回的标签结构不符合 CFP-9 协议。",
+                502,
+            ) from exc
+
+        positive_map = {item.code: item.positive for item in prediction.labels}
+        exploratory_map = {item.code: item.exploratory for item in prediction.labels}
+
         w, h = size
         artifacts: list[Artifact] = []
-        for kind in ("heatmap", "segmentation"):
-            b64 = body.get(f"{kind}_png_base64")
+        cap = max(0, int(settings.gradcam_max_cams))
+        min_prob = float(settings.heatmap_display_min_prob)
+        for hm in body.get("heatmaps") or []:
+            if len(artifacts) >= cap:
+                break
+            label = str(hm.get("label") or "")
+            if not label or not positive_map.get(label):
+                continue
+            calibrated = hm.get("calibrated_probability")
+            if calibrated is None or float(calibrated) < min_prob:
+                continue
+            b64 = hm.get("png_base64")
             if not b64:
                 continue
-            art_id = f"{task_id}-{kind}"
+
+            art_id = f"{task_id}-heatmap-{label}"
             name = f"{task_id}_{art_id}.png"
             try:
                 storage.path("artifacts", name).write_bytes(base64.b64decode(b64))
             except Exception as exc:
-                raise AppError("explain_service_invalid", "图像解释服务返回的图像数据无法解析。", 502) from exc
+                raise AppError(
+                    "explain_service_invalid", "图像解释服务返回的图像数据无法解析。", 502
+                ) from exc
+
+            note_value = hm.get("note")
+            label_zh_value = hm.get("label_zh")
+            method_value = hm.get("method")
             artifacts.append(
                 Artifact(
                     id=art_id,
-                    type=kind,  # type: ignore[arg-type]
+                    type="heatmap",
                     access_path=f"{settings.api_prefix}/analyses/{task_id}/artifacts/{art_id}",
-                    width=int(body.get("width", w)),
-                    height=int(body.get("height", h)),
+                    width=int(hm.get("width") or w),
+                    height=int(hm.get("height") or h),
                     align="same_canvas_as_original",
-                    transform=body.get("transform", dict(_IDENTITY_TRANSFORM)),
-                    method=str(body.get("method", "真实图像解释服务")),
+                    transform=_bbox_transform(hm.get("meta") or {}),
+                    method="Grad-CAM",
                     is_mock=False,
-                    note=body.get("note"),
+                    note=str(note_value) if note_value else None,
+                    label=label,
+                    label_zh=str(label_zh_value) if label_zh_value else None,
+                    probability=hm.get("probability"),
+                    calibrated_probability=calibrated,
+                    threshold_probability=hm.get("threshold_probability"),
+                    exploratory=bool(
+                        hm.get("exploratory", exploratory_map.get(label, label == "csc"))
+                    ),
+                    method_detail=str(method_value) if method_value else None,
                 )
             )
 
-        raw_metrics = body.get("metrics") or {}
-        metrics = StructuralMetrics(
-            cup_disc_ratio=raw_metrics.get("cup_disc_ratio"),
-            rim_area_ratio=raw_metrics.get("rim_area_ratio"),
-            is_mock=False,
-            note=raw_metrics.get("note"),
-        )
-        status = ModuleStatus(name="explainability", status=ModuleState.ok, message="真实图像解释服务已接入。")
-        return artifacts, metrics, status
+        if artifacts:
+            status = ModuleStatus(
+                name="explainability",
+                status=ModuleState.ok,
+                message=f"真实 Grad-CAM 已生成 {len(artifacts)} 张热力图。",
+            )
+        else:
+            reason = str(body.get("reason") or "no_heatmap_rendered")
+            status = ModuleStatus(
+                name="explainability",
+                status=ModuleState.missing,
+                message=f"未生成热力图：{reason}。",
+                reason=reason,
+            )
+        return artifacts, None, status, prediction

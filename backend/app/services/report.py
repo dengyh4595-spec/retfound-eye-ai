@@ -108,8 +108,12 @@ class ReportService:
         findings = [
             Finding(
                 id=f"{task_id}-find-1",
-                title="模型关注区域（模拟）",
-                description="模型输出提示关注区域（模拟热力图叠加于原图），仅用于界面演示，不代表已确认病灶。",
+                title="模型关注区域（模拟）" if heatmap_id else "模型关注区域（未生成）",
+                description=(
+                    "模型输出提示关注区域（模拟热力图叠加于原图），仅用于界面演示，不代表已确认病灶。"
+                    if heatmap_id
+                    else "本次未生成热力图（模拟图像产物默认关闭），不以占位图替代，避免误导。"
+                ),
                 evidence_ids=keep([f"{task_id}-ev-heatmap"]) if heatmap_id else [],
                 is_mock=True,
             ),
@@ -122,9 +126,14 @@ class ReportService:
             ),
         ]
 
+        artifact_note = (
+            "热力图/分割图为界面演示用的规则合成结果，不代表模型真实关注区域。"
+            if (heatmap_id or seg_id)
+            else "本次未生成热力图/分割图（模拟图像产物已关闭），不展示任何占位图。"
+        )
         limitations = [
             "本报告为模拟分析（mock），非真实 RETFound 模型结果，不能用于临床诊断。",
-            "热力图/分割图为界面演示用的规则合成结果，不代表模型真实关注区域。",
+            artifact_note,
             "结构测量模块尚未接入，未提供杯盘比等定量指标（相关字段为 null）。",
             "知识概念与来源均为示例数据，非真实文献或医学结论。",
             "图片像素内可能含可识别文字，EXIF 清理不等于完整脱敏。",
@@ -145,8 +154,12 @@ class ReportService:
                 id=f"{task_id}-sec-2",
                 title="证据说明",
                 content=(
-                    "图像证据：上传的眼底彩照及模型关注区域叠加图。"
-                    "知识证据：与青光眼影像学相关的示例知识概念（仅用于报告解释，不代表模型内部推理过程）。"
+                    (
+                        "图像证据：上传的眼底彩照及模型关注区域叠加图。"
+                        if (heatmap_id or seg_id)
+                        else "图像证据：仅上传的眼底彩照；本次未生成热力图/分割图。"
+                    )
+                    + "知识证据：与青光眼影像学相关的示例知识概念（仅用于报告解释，不代表模型内部推理过程）。"
                     "所有证据编号可点击查看对应来源。"
                 ),
                 evidence_ids=keep(

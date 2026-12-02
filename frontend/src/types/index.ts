@@ -48,10 +48,19 @@ export interface Artifact {
   width: number;
   height: number;
   align: string;
-  transform: Record<string, number>;
+  // 可携带 crop bbox（orig_w/orig_h/x0/y0/x1/y1，原图坐标）
+  transform: Record<string, number | boolean>;
   method: string;
   is_mock: boolean;
   note: string | null;
+  // 热力图标签元信息
+  label: string | null;
+  label_zh: string | null;
+  probability: number | null;
+  calibrated_probability: number | null;
+  threshold_probability: number | null;
+  exploratory: boolean;
+  method_detail: string | null;
 }
 
 export interface Source {
@@ -150,6 +159,7 @@ export interface ModuleStatus {
   name: string;
   status: ModuleState;
   message: string;
+  reason: string | null;
 }
 
 export interface AnalysisResult {
