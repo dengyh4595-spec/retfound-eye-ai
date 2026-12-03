@@ -218,3 +218,35 @@ def test_retry_then_success(monkeypatch):
     report, meta = generate_report(_make_facts())
     assert report.report_source == "maas"
     assert meta["attempts"] == 2
+
+class _FakeHttpResponse:
+    def __init__(self, status_code, body):
+        self.status_code = status_code
+        self._body = body
+
+    def json(self):
+        return self._body
+
+
+def test_truncated_not_retried(monkeypatch):
+    # 真实 MaaSClient + 假 HTTP：content 空且 finish_reason=length → truncated，只调 1 次
+    calls = {"n": 0}
+
+    def fake_post(*args, **kwargs):
+        calls["n"] += 1
+        body = {
+            "choices": [
+                {
+                    "message": {"content": "", "reasoning_content": "极长的思考内容"},
+                    "finish_reason": "length",
+                }
+            ],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 0},
+        }
+        return _FakeHttpResponse(200, body)
+
+    monkeypatch.setattr("app.services.llm_client.httpx.post", fake_post)
+    report, meta = generate_report(_make_facts())
+    assert report.report_source == "template"
+    assert "truncated" in meta["reasons"]
+    assert calls["n"] == 1

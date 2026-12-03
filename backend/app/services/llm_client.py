@@ -22,6 +22,7 @@ class MaaSResult:
     usage: dict | None
     latency_ms: float
     reason: str | None = None
+    finish_reason: str | None = None
 
 
 class MaaSClient:
@@ -64,11 +65,16 @@ class MaaSClient:
             return MaaSResult(None, None, latency_ms, "http_non_200")
         try:
             body = resp.json()
-            message = body["choices"][0]["message"]
+            choice = body["choices"][0]
+            message = choice["message"]
         except Exception:
             return MaaSResult(None, None, latency_ms, "json_parse")
 
         # 严格只取 content；reasoning_content 一律忽略，绝不作为正文读取。
         content = message.get("content")
         usage = body.get("usage")
-        return MaaSResult(content, usage, latency_ms, None)
+        finish_reason = choice.get("finish_reason")
+        if (not content or not content.strip()) and finish_reason == "length":
+            # 推理预算被 reasoning 耗尽导致 content 为空，重试无意义。
+            return MaaSResult(content, usage, latency_ms, "truncated", finish_reason=finish_reason)
+        return MaaSResult(content, usage, latency_ms, None, finish_reason=finish_reason)

@@ -65,6 +65,10 @@ C. 若 image.quality_flag 为 "unknown"，quality_note 必须说明本次未进�
 D. 只做筛查建议（复核、转诊、随访、进一步检查），不得给治疗方案。
 E. 正文中禁止出现模型名称、版本号、文件名、案例编号（case_id）及其中的任何数字或字母标识；
    需要指代时统一写「本模型」。
+F. 正文中不得出现任何阿拉伯数字（包括数量、序号、日期）。数量一律用中文数字表述，
+   例如写「三项」而不是「3 项」。唯一例外是 facts 中直接给出的概率与阈值数值，
+   引用时必须原样照抄，不得四舍五入、不得换算成百分比。
+G. 输出 JSON 后立即结束，不得追加任何解释、总结或客套话。
 """
 
 USER_TEMPLATE = """以下为本次筛查的结构化 facts（JSON，未经任何修饰，仅此为准）：
@@ -185,6 +189,9 @@ def generate_report(facts: FactsPayload) -> tuple[LLMReport, dict]:
                 res.reason,
                 res.latency_ms,
             )
+            if res.reason == "truncated":
+                # 预算不足导致截断，重试只会再烧一次钱，直接跳出。
+                break
             continue
 
         if not res.content or not res.content.strip():

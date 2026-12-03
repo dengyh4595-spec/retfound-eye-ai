@@ -97,7 +97,8 @@ class Settings(BaseSettings):
     maas_base_url: str = "https://api.modelarts-maas.com/v2"
     maas_model: str = "deepseek-v4.1-flash-1017"
     maas_timeout: float = 60.0
-    maas_max_tokens: int = 2000
+    # 推理模型思考会消耗 token 预算，2000 不够（实测会 finish_reason=length 截断）。
+    maas_max_tokens: int = 6000
     maas_temperature: float = 0.1
     llm_report_enabled: bool = True
 
