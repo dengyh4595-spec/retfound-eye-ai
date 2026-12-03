@@ -102,6 +102,7 @@ def _iter_text_fields(report: LLMReport):
     yield report.negative_summary
     for recommendation in report.recommendations:
         yield recommendation.action
+    yield report.disclaimer
 
 
 def _allowed_numbers(facts: FactsPayload) -> list[tuple[float, int]]:

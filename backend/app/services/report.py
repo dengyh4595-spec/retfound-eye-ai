@@ -9,7 +9,9 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from app.config import settings
 from app.core.errors import AppError
@@ -26,6 +28,11 @@ from app.schemas import (
 )
 from app.services.knowledge import KnowledgeBundle
 
+if TYPE_CHECKING:
+    from app.services.llm_schema import LLMReport
+
+logger = logging.getLogger("tongzhi.report")
+
 
 @dataclass
 class ReportOutput:
@@ -36,6 +43,8 @@ class ReportOutput:
     module_status: ModuleStatus = field(
         default_factory=lambda: ModuleStatus(name="report", status=ModuleState.missing)
     )
+    llm_report: "LLMReport | None" = None
+    llm_meta: dict | None = None
 
 
 class ReportService:
@@ -55,7 +64,14 @@ class ReportService:
                 task_id, prediction, eye_side, artifacts, structural_metrics, knowledge, available_evidence
             )
         return self._real_generate(
-            task_id, prediction, eye_side, artifacts, structural_metrics, knowledge, available_evidence
+            task_id,
+            prediction,
+            eye_side,
+            artifacts,
+            structural_metrics,
+            quality_result,
+            knowledge,
+            available_evidence,
         )
 
     # ------------------------------------------------------------ helpers
@@ -196,94 +212,82 @@ class ReportService:
         eye_side: str,
         artifacts: list[Artifact],
         structural_metrics: StructuralMetrics | None,
+        quality_result: QualityResult | None,
         knowledge: KnowledgeBundle,
         available_evidence: list[Evidence],
     ) -> ReportOutput:
-        if not settings.report_base_url:
-            raise AppError(
-                "service_not_configured",
-                "RUN_MODE=real 但未配置 REPORT_BASE_URL，无法生成报告，已中止。",
-                status_code=503,
-            )
-        import httpx
+        from app.services.llm_facts import build_facts
+        from app.services.llm_report import generate_report
+        from app.services.retfound import CFP9_LABEL_ZH
 
-        available_ids = {e.id for e in available_evidence}
-        payload = {
-            "task_id": task_id,
-            "prediction": {
-                "class_code": prediction.class_code,
-                "class_label": prediction.class_label,
-                "score": prediction.score,
-                "score_meaning": prediction.score_meaning,
-            },
-            "eye_side": eye_side,
-            # 只允许模型读取下列已存在证据；不得新增病征、测量值或文献
-            "evidence": [
-                {
-                    "id": e.id,
-                    "type": e.type,
-                    "title": e.title,
-                    "description": e.description,
-                    "source_id": e.source_id,
-                }
-                for e in available_evidence
-            ],
-            "instructions": (
-                "仅依据上述 prediction 与 evidence 组织报告文本；"
-                "不得新增病征、测量值或文献来源；不得修改 prediction 的分数；"
-                "返回 JSON：{sections:[{id,title,content,evidence_ids}], limitations:[str]}，"
-                "其中 evidence_ids 只能取自给定 evidence.id。"
-            ),
-        }
-        url = settings.report_base_url.rstrip("/") + "/v1/report"
-        headers = {}
-        if settings.report_api_key:
-            headers["Authorization"] = f"Bearer {settings.report_api_key}"
         try:
-            resp = httpx.post(url, json=payload, headers=headers, timeout=settings.real_service_timeout)
-            resp.raise_for_status()
-            body = resp.json()
-        except httpx.TimeoutException as exc:
-            raise AppError("report_service_timeout", "报告生成服务超时。", 504) from exc
-        except Exception as exc:
-            raise AppError(
-                "report_service_failed", f"报告生成服务调用失败：{type(exc).__name__}", 502
-            ) from exc
+            heatmap_artifacts = [a for a in artifacts if a.type == "heatmap"]
+            facts = build_facts(
+                task_id,
+                prediction,
+                prediction.labels,
+                heatmap_artifacts,
+                quality_result,
+                prediction.model_name or settings.model_name,
+                prediction.model_version or settings.model_version,
+            )
+            llm_report, llm_meta = generate_report(facts)
 
-        raw_sections = body.get("sections") or []
-        if not isinstance(raw_sections, list):
-            raise AppError("report_service_invalid", "报告服务返回结构不符合约定协议。", 502)
-
-        sections: list[ReportSection] = []
-        for s in raw_sections:
-            try:
-                ev_ids = [e for e in s.get("evidence_ids", []) if e in available_ids]
-                if len(ev_ids) != len(s.get("evidence_ids", [])):
-                    # 引用了不存在的证据 → 视为服务返回不合规
-                    raise AppError(
-                        "report_service_invalid",
-                        "报告服务引用了不存在的 evidence_id，已拒绝该报告。",
-                        502,
-                    )
-                sections.append(
-                    ReportSection(
-                        id=str(s["id"]),
-                        title=str(s["title"]),
-                        content=str(s["content"]),
-                        evidence_ids=ev_ids,
-                    )
+            report_sections = [
+                ReportSection(
+                    id="llm-summary",
+                    title="筛查小结",
+                    content=llm_report.summary,
+                    evidence_ids=[],
+                ),
+                ReportSection(
+                    id="llm-quality",
+                    title="图像质量",
+                    content=llm_report.quality_note,
+                    evidence_ids=[],
+                ),
+            ]
+            report_sections += [
+                ReportSection(
+                    id=f"llm-finding-{finding.label}",
+                    title=CFP9_LABEL_ZH.get(finding.label, finding.label),
+                    content=finding.statement,
+                    evidence_ids=finding.evidence_ids,
                 )
-            except (KeyError, TypeError) as exc:
-                raise AppError("report_service_invalid", "报告服务返回段落字段缺失。", 502) from exc
+                for finding in llm_report.findings
+            ]
+            report_sections.append(
+                ReportSection(
+                    id="llm-negative",
+                    title="阴性归纳",
+                    content=llm_report.negative_summary,
+                    evidence_ids=[],
+                )
+            )
 
-        limitations = [str(x) for x in body.get("limitations", [])]
-        return ReportOutput(
-            findings=[],
-            report_sections=sections,
-            limitations=limitations,
-            evidence=[],
-            module_status=ModuleStatus(name="report", status=ModuleState.ok, message="真实报告服务已接入。"),
-        )
+            return ReportOutput(
+                findings=[],
+                report_sections=report_sections,
+                limitations=[llm_report.disclaimer],
+                evidence=available_evidence,
+                module_status=ModuleStatus(
+                    name="report",
+                    status=ModuleState.ok,
+                    message=f"LLM 报告已生成（来源：{llm_report.report_source}）",
+                ),
+                llm_report=llm_report,
+                llm_meta=llm_meta,
+            )
+        except Exception as exc:
+            logger.exception("report generation failed")
+            return ReportOutput(
+                module_status=ModuleStatus(
+                    name="report",
+                    status=ModuleState.failed,
+                    message="报告生成失败",
+                    reason=type(exc).__name__,
+                )
+            )
 
     # ------------------------------------------------------------ fallback
     def fallback_generate(
