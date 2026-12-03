@@ -91,6 +91,16 @@ class Settings(BaseSettings):
     report_api_key: str | None = None
     real_service_timeout: float = 30.0
 
+    # ---- LLM 报告（华为云 MaaS，OpenAI 兼容）----
+    # API Key 只能来自环境变量/.env，绝不写入代码或仓库。
+    maas_api_key: str | None = None
+    maas_base_url: str = "https://api.modelarts-maas.com/v2"
+    maas_model: str = "deepseek-v4.1-flash-1017"
+    maas_timeout: float = 60.0
+    maas_max_tokens: int = 2000
+    maas_temperature: float = 0.1
+    llm_report_enabled: bool = True
+
     @field_validator("run_mode")
     @classmethod
     def _validate_run_mode(cls, v: str) -> str:

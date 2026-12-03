@@ -84,6 +84,9 @@ class Artifact(BaseModel):
     threshold_probability: float | None = None
     exploratory: bool = False
     method_detail: str | None = None
+    # 热力图质量统计量（来自 /v1/explain 的 heatmaps[].meta；取不到为 None，禁止造数）
+    cam_norm_std: float | None = None
+    neighbor_corr: float | None = None
 
 
 class Evidence(BaseModel):

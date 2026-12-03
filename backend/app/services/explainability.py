@@ -199,6 +199,7 @@ class ExplainabilityService:
                     "explain_service_invalid", "图像解释服务返回的图像数据无法解析。", 502
                 ) from exc
 
+            meta = hm.get("meta") or {}
             note_value = hm.get("note")
             label_zh_value = hm.get("label_zh")
             method_value = hm.get("method")
@@ -223,6 +224,8 @@ class ExplainabilityService:
                         hm.get("exploratory", exploratory_map.get(label, label == "csc"))
                     ),
                     method_detail=str(method_value) if method_value else None,
+                    cam_norm_std=meta.get("norm_std"),
+                    neighbor_corr=meta.get("neighbor_corr"),
                 )
             )
 
