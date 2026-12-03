@@ -197,3 +197,45 @@
 - 文档含：Facts JSON Schema（白名单，禁 raw_logit/图像/患者信息）、Report Pydantic 契约（summary 60–200 字、findings/evidence_ids、recommendations、report_source、disclaimer）、完整 system+user prompt 原文、四道校验（结构/事实/证据/措辞）伪代码与失败重试 1 次→模板兜底链路、回退 reason 枚举与可观测字段（latency/tokens/reasoning，日志不写 API Key）、3 个真实 case（dr 阳性/全阴性/质量 reject）验收口径。硬契约（9 标签顺序、csc exploratory、normal 口径、禁诊断黑名单、只读 content、max_tokens≥2000）全文落档。
 - **本轮只设计不实现**：未改任何代码/配置，未跑测试与服务；所有示例数值均标注「示例值」。
 - 提交信息：`[codearts] L1 llm report design`
+## 12. L2 LLM 报告生成模块实现
+
+按 `docs/llm-report-design.md` 落地「结构化 facts → 中文筛查报告」链路：报告进程内直调 MaaS，四道校验失败重试 1 次后模板兜底，结果随 `AnalysisResult` 一并返回。分 8 个补丁串行提交。
+
+### 改动文件（合计 12 files, +1025 / -81）
+- 新增 `llm_schema.py`（92）：Facts / Report Pydantic 契约，全 `extra="forbid"`，`summary` 约束 60–200 字。
+- 新增 `llm_facts.py`（100）：`build_facts()`，固定 9 标签顺序、csc 恒 exploratory，禁 raw_logit / 患者信息 / 图像。
+- 新增 `llm_client.py`（80）：`MaaSClient`，只读 `choices[0].message.content`，暴露 `MaaSResult.finish_reason` 与 `truncated` 判定。
+- 新增 `llm_report.py`（256）：`generate_report()` 编排——prompt 组装、四道校验、重试 1 次、模板兜底、meta（latency / tokens / reasons）记录。
+- 新增 `report_template.py`（107）：`build_template_report()` 模板兜底，含 reject 分支。
+- 修改 `report.py`（+175 / -81 重写）：`_real_generate` 改为进程内直调 MaaS，删 `report_base_url` 判断与 503 分支；`ReportOutput` 增 `llm_report` / `llm_meta`；异常降级不抛 500。
+- 修改 `schemas.py`（+5）、`pipeline.py`（+2）：`AnalysisResult` 暴露 `llm_report` / `llm_meta` 并透传。
+- 修改 `explainability.py`（+3）：heatmap `Artifact` 写 `meta.norm_std` / `meta.neighbor_corr`。
+- 修改 `config.py`（+12）：`llm_report_enabled`、`maas_timeout=90`、`maas_max_tokens=6000` 等。
+- 修改 `test_api.py`（+5 / -1）、`test_llm_report.py`（+269，15 例）。
+
+### 关键工程决策（经与用户确认）
+- **facts 白名单**：只给 9 标签阳性概率（round 2）、阈值、热力图结构指标（`cam_norm_std` / `neighbor_corr`，round 3）；禁 raw_logit / 患者信息 / 图像。质量模块恒 `not_integrated` → `quality_flag="unknown"`、`quality_score=null`，禁编造质量结论。
+- **进程内直调 MaaS**：report 不再走 `report_base_url` HTTP，删 503 分支（字段保留、不参与）；失败降级 template 而非 500。
+- **四道校验**：结构（schema）→ 事实（数字白名单）→ 证据（`evidence_ids ⊆ facts`）→ 措辞（禁诊断黑名单 / csc exploratory），任一失败重试 1 次后模板兜底。
+- **evidence_ids 置空契约**：`report_sections` 与 `findings` 的 `evidence_ids` 一律传 `[]`——否则 pipeline 第 8 步 `evidence_reference_error` 必 500（LLM 给的是 `label:dr` / `heatmap:dr`，不在 evidence 列表）。LLM 原始引用只保留在 `llm_report.findings[]`，**pipeline 第 8 步校验不放宽**。
+- **推理预算**：`max_tokens 2000 → 6000`（reasoning 7465 字符耗光预算致 content 为空），`timeout 60 → 90s`（实测 24–40s、偶发更高）；`truncated`（content 空 + `finish_reason=length`）直接 break 不重试。
+- **reject 语义**：`quality_flag=reject` 时 `findings` 必须为空数组，只说明质量不合格 + 建议重新采集；模板兜底同步 reject 分支；prompt 加 Experiment H 条。
+- **数字规则**：正文禁阿拉伯数字（除 facts 直接给出的概率 / 阈值原样照抄），中文数量用「三项」表述——修复模型名 `CFP9-RETFound-Stage2` 中的「9」触发 `fact_mismatch`。
+
+### 测试与验证（真实结果）
+- `python -m compileall -q backend/app backend/tests`：`exit=0`。
+- `test_llm_report.py` 共 15 例：`strip_fence` / 数字校验 / 证据校验 / 措辞校验，以及成功、两次超时兜底、HTTP 500、非 JSON、空 content 忽略 reasoning、重试后成功、truncated 不重试、reject 无 findings、prompt reject 规则。
+- 真实链路实测（用户外部环境）：`max_tokens=2000` → `finish_reason=length` 截断；提至 4000 / 6000 后 content 正常、单次耗时 24–32s。
+- `grep reasoning_content`：仅出现在「绝不读取」注释与测试构造数据，无读取赋值。
+- 明文 key 扫描（`sk-{16,}` / `api_key=...`）：无命中；`MAAS_API_KEY` 只读环境变量。
+- 沙箱不跑 pytest / uvicorn（WinError 10051），单测由外部环境执行。
+
+### 提交信息（8 补丁序列）
+- `e3796c3` L2-a heatmap stats plumbing
+- `d96f4df` L2-b llm report orchestration
+- `38d9e60` L2-c report wiring
+- `f98dc43` L2-d expose llm report
+- `9c2de21` L2-e llm report tests
+- `3417205` L2-f llm report guard and off switch
+- `79a78ee` L2-g fix reasoning budget and digits rule
+- `707885b` L2-h reject semantics and timeout
