@@ -261,6 +261,7 @@ def test_real_model_with_missing_optional_modules_degrades(
     monkeypatch.setattr(settings, "explainability_base_url", None)
     monkeypatch.setattr(settings, "knowledge_base_url", None)
     monkeypatch.setattr(settings, "report_base_url", None)
+    monkeypatch.setattr(settings, "llm_report_enabled", False)
 
     codes = [
         "normal", "dr", "glaucoma", "csc", "disc_edema",
@@ -315,7 +316,9 @@ def test_real_model_with_missing_optional_modules_degrades(
     mods = {m["name"]: m["status"] for m in data["module_statuses"]}
     assert mods["explainability"] == "missing"
     assert mods["knowledge"] == "missing"
-    assert mods["report"] == "missing"
+    assert mods["report"] == "ok"
+    assert data["llm_report"] is not None
+    assert data["llm_report"]["report_source"] == "template"
     assert data["report_sections"]
     assert data["findings"]
     # 契约变更：real 模式未接入结构测量时返回对象 + available=false，不再返回 null。

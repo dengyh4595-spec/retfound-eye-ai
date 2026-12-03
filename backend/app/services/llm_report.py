@@ -13,6 +13,7 @@ import json
 import logging
 import re
 
+from app.config import settings
 from app.services.llm_client import MaaSClient, MaaSResult
 from app.services.llm_schema import FactsPayload, LLMReport
 from app.services.report_template import build_template_report
@@ -62,6 +63,8 @@ A. csc 标签若进入 findings，其 statement 必须包含"（探索性结果�
 B. normal 标签即使 positive=true，也只能表述为"未检出本模型覆盖的病变"，不得表述为眼部健康。
 C. 若 image.quality_flag 为 "unknown"，quality_note 必须说明本次未进行图像质量评估，禁止编造质量结论。
 D. 只做筛查建议（复核、转诊、随访、进一步检查），不得给治疗方案。
+E. 正文中禁止出现模型名称、版本号、文件名、案例编号（case_id）及其中的任何数字或字母标识；
+   需要指代时统一写「本模型」。
 """
 
 USER_TEMPLATE = """以下为本次筛查的结构化 facts（JSON，未经任何修饰，仅此为准）：
@@ -151,6 +154,15 @@ def validate_wording(report: LLMReport) -> None:
 
 def generate_report(facts: FactsPayload) -> tuple[LLMReport, dict]:
     """最多调用 2 次（主 + 重试 1 次）；全失败回退模板报告。"""
+    if not settings.llm_report_enabled:
+        logger.warning("llm_report disabled by config")
+        return build_template_report(facts), {
+            "report_source": "template",
+            "attempts": 0,
+            "reasons": ["disabled"],
+            "latency_ms": 0.0,
+            "usage": None,
+        }
     client = MaaSClient()
     user_prompt = USER_TEMPLATE.format(
         facts_json=json.dumps(facts.model_dump(), ensure_ascii=False)
