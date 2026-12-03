@@ -191,3 +191,9 @@
 
 ### 提交信息
 `[codearts] H2-B fix explain fallback and structural metrics`
+## 11. L1 LLM 报告生成模块设计（仅设计，不实现）
+
+- 新增 `docs/llm-report-design.md`：以 IHRAS 六段式 prompt 骨架（Capacity/Role/Insight/Statement/Personality/Experiment）设计「结构化 facts → 中文筛查报告」模块；借鉴 Glaucoma-CoT 六步报告顺序（明确本项目 LLM 只看文本 facts、不看图的差异）、RetSTA 术语标准化思路（本项目改用固定 name_zh 映射）、Guardrails AI 的 validator+reask 思想（不引入依赖）、并说明 Instructor 因 MaaS 端点不支持 response_format/tool calling 而不可用。
+- 文档含：Facts JSON Schema（白名单，禁 raw_logit/图像/患者信息）、Report Pydantic 契约（summary 60–200 字、findings/evidence_ids、recommendations、report_source、disclaimer）、完整 system+user prompt 原文、四道校验（结构/事实/证据/措辞）伪代码与失败重试 1 次→模板兜底链路、回退 reason 枚举与可观测字段（latency/tokens/reasoning，日志不写 API Key）、3 个真实 case（dr 阳性/全阴性/质量 reject）验收口径。硬契约（9 标签顺序、csc exploratory、normal 口径、禁诊断黑名单、只读 content、max_tokens≥2000）全文落档。
+- **本轮只设计不实现**：未改任何代码/配置，未跑测试与服务；所有示例数值均标注「示例值」。
+- 提交信息：`[codearts] L1 llm report design`
