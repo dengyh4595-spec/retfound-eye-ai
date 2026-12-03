@@ -19,6 +19,25 @@ def _label_zh(name: str) -> str:
 
 
 def build_template_report(facts: FactsPayload) -> LLMReport:
+    if facts.image.quality_flag == "reject":
+        return LLMReport(
+            summary=(
+                "本次图像质量标记为不合格，未进行疾病筛查判读。请重新采集符合要求的眼底图像后再行分析；"
+                "在图像质量达标前，本次不输出任何筛查所见或结论，请以重新采集后的分析结果为准。"
+            ),
+            quality_note="本次图像质量标记为不合格（reject），不输出筛查所见。",
+            findings=[],
+            negative_summary="因图像质量不合格，本次不做阴性归纳。",
+            recommendations=[
+                Recommendation(
+                    action="建议重新采集眼底图像后再次分析",
+                    reason_label="quality",
+                    urgency="soon",
+                )
+            ],
+            report_source="template",
+            disclaimer=_DISCLAIMER,
+        )
     positives = [lb for lb in facts.labels if lb.positive]
     normal_positive = any(lb.name == "normal" and lb.positive for lb in facts.labels)
 

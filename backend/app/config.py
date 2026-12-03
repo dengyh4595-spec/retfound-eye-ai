@@ -96,7 +96,8 @@ class Settings(BaseSettings):
     maas_api_key: str | None = None
     maas_base_url: str = "https://api.modelarts-maas.com/v2"
     maas_model: str = "deepseek-v4.1-flash-1017"
-    maas_timeout: float = 60.0
+    # 推理模型实测 24–40s，偶发更高，60s 会误判超时。
+    maas_timeout: float = 90.0
     # 推理模型思考会消耗 token 预算，2000 不够（实测会 finish_reason=length 截断）。
     maas_max_tokens: int = 6000
     maas_temperature: float = 0.1

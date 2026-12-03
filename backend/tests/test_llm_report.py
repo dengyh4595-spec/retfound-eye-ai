@@ -250,3 +250,20 @@ def test_truncated_not_retried(monkeypatch):
     assert report.report_source == "template"
     assert "truncated" in meta["reasons"]
     assert calls["n"] == 1
+
+def test_template_reject_has_no_findings():
+    from app.services.report_template import build_template_report
+
+    facts = _make_facts()
+    facts.image.quality_flag = "reject"
+    report = build_template_report(facts)
+    assert report.report_source == "template"
+    assert report.findings == []
+    assert any("重新采集" in r.action for r in report.recommendations)
+
+
+def test_llm_reject_rule_in_prompt():
+    from app.services.llm_report import SYSTEM_PROMPT
+
+    assert "reject" in SYSTEM_PROMPT
+    assert "findings 必须为空" in SYSTEM_PROMPT
