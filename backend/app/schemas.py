@@ -199,6 +199,8 @@ class AnalysisResult(BaseModel):
     knowledge_nodes: list[KnowledgeNode] = Field(default_factory=list)
     knowledge_edges: list[KnowledgeEdge] = Field(default_factory=list)
     report_sections: list[ReportSection] = Field(default_factory=list)
+    llm_report: dict | None = None
+    llm_meta: dict | None = None
     limitations: list[str] = Field(default_factory=list)
     module_statuses: list[ModuleStatus] = Field(default_factory=list)
     is_mock: bool = True

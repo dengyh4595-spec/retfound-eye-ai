@@ -330,6 +330,8 @@ class AnalysisPipeline:
             knowledge_nodes=knowledge_nodes,
             knowledge_edges=knowledge_edges,
             report_sections=report_out.report_sections,
+            llm_report=report_out.llm_report.model_dump() if report_out.llm_report else None,
+            llm_meta=report_out.llm_meta,
             limitations=report_out.limitations,
             module_statuses=module_statuses,
             is_mock=(mode == "mock"),

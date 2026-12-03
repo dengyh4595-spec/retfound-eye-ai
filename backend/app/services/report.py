@@ -252,7 +252,7 @@ class ReportService:
                     id=f"llm-finding-{finding.label}",
                     title=CFP9_LABEL_ZH.get(finding.label, finding.label),
                     content=finding.statement,
-                    evidence_ids=finding.evidence_ids,
+                    evidence_ids=[],
                 )
                 for finding in llm_report.findings
             ]
@@ -265,8 +265,19 @@ class ReportService:
                 )
             )
 
+            findings = [
+                Finding(
+                    id=f"llm-{finding.label}",
+                    title=CFP9_LABEL_ZH.get(finding.label, finding.label),
+                    description=finding.statement,
+                    evidence_ids=[],
+                    is_mock=False,
+                )
+                for finding in llm_report.findings
+            ]
+
             return ReportOutput(
-                findings=[],
+                findings=findings,
                 report_sections=report_sections,
                 limitations=[llm_report.disclaimer],
                 evidence=available_evidence,
