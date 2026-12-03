@@ -239,3 +239,26 @@
 - `3417205` L2-f llm report guard and off switch
 - `79a78ee` L2-g fix reasoning budget and digits rule
 - `707885b` L2-h reject semantics and timeout
+## 13. L3 前端渲染 LLM 报告
+
+按 `docs/llm-report-design.md` §4.2，在前端渲染 L2 后端新增的 `llm_report` / `llm_meta`。核心规则：`llm_report=null`（mock）保持旧渲染、旧代码一行不删；`llm_report` 非 null（real）用三段式替换 `report_sections` 区块；两种模式都不空白。
+
+### 改动文件（5 个前端文件，+282 / -28）
+- `types/index.ts`（+34）：新增 `LlmReport` / `LlmFinding` / `LlmRecommendation` / `LlmMeta`；`AnalysisResult` 加可选字段 `llm_report?`、`llm_meta?`。
+- `components/ReportSourceBadge.tsx`（新增 27 行）：`maas` → 绿色「AI 摘要 · 华为云 MaaS」；`template` → 橙色「模板生成 · AI 服务不可用」；两者按 source 必显，`title` 展示 attempts 与 latency_ms。
+- `components/FindingsList.tsx`（新增 114 行）：findings 逐条（中文标签 + csc 探索性徽标 + statement + evidence 小标签）；`label:<x>` 定位并高亮标签行；`heatmap:<x>` 存在则切到该图、不存在则灰置禁点且 title「本次未生成该标签热力图」（不伪造图）；findings 为空显示「本次未检出本模型覆盖的病变」；recommendations 逐条列出，`soon/urgent` 用醒目徽标。
+- `components/DisclaimerBlock.tsx`（新增 6 行）：常显、不可关闭、不可折叠，文案取 `llm_report.disclaimer`，前端不改写。
+- `pages/ReportPage.tsx`（+101 / -28）：接入三组件；`label-row` 加定位 id 与高亮；ImageViewer 外层加 `ref` 以支持按序切换热力图 tab；`llm_report` 非 null 走三段式、null 走原 `report_sections`（旧分支原样保留）。
+
+### 关键约束落实
+- 前端不计算任何概率 / 阈值；中文标签映射取自 `prediction.labels[]`（code + 中文 label + exploratory），不硬编码；热力图切换按 heatmap 产物顺序索引点击，不伪造图片。
+- 不新增轮询逻辑（报告实测 20–40s，渲染层不假设秒回）；不引入图表 / UI / 状态库；后端文件零改动。
+- 硬约束：无「确诊 / 诊断为 / 建议手术 / 建议用药」字样，无新增「健康」表述。
+
+### 静态自检（真实结果）
+- `tsc --noEmit --pretty false`：`exit=0`（本地 `node_modules` 已存在，未执行 `npm install`）。
+- `grep "模拟|mock|示例数据"`：报告页命中均处于 `is_mock` / `mode==="mock"` 分支，real 模式不显示；`ReportPage` 第 274 行为「真实模式不展示模拟内容」的说明、第 633 行为通用免责脚注；其余为类型定义 / CSS 变量 / 上传页 mock 提示（UploadPage 非本轮范围），均保留。
+- 未运行 `npm run dev` / `npm run build` / `pytest`（沙箱起不了 vite）。
+
+### 提交信息
+`[codearts] L3 llm report frontend`

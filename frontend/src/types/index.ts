@@ -164,6 +164,38 @@ export interface ModuleStatus {
   reason: string | null;
 }
 
+// LLM 报告模块（L2 后端契约）。llm_report 为 null 时（mock 模式）前端保持旧渲染逻辑。
+export interface LlmFinding {
+  label: string;
+  statement: string;
+  evidence_ids: string[];
+}
+
+export interface LlmRecommendation {
+  action: string;
+  reason_label: string;
+  urgency: "routine" | "soon" | "urgent";
+}
+
+export interface LlmReport {
+  summary: string;
+  quality_note: string;
+  findings: LlmFinding[];
+  negative_summary: string;
+  recommendations: LlmRecommendation[];
+  report_source: "maas" | "template";
+  disclaimer: string;
+}
+
+export interface LlmMeta {
+  report_source: "maas" | "template";
+  attempts: number;
+  latency_ms: number;
+  usage: Record<string, unknown> | null;
+  reason?: string | null;
+  reasons?: string[] | null;
+}
+
 export interface AnalysisResult {
   task_id: string;
   mode: RunMode;
@@ -179,6 +211,8 @@ export interface AnalysisResult {
   knowledge_nodes: KnowledgeNode[];
   knowledge_edges: KnowledgeEdge[];
   report_sections: ReportSection[];
+  llm_report?: LlmReport | null;
+  llm_meta?: LlmMeta | null;
   limitations: string[];
   module_statuses: ModuleStatus[];
   is_mock: boolean;

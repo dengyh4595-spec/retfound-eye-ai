@@ -2,9 +2,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { MouseEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, ApiError } from "../api/client";
+import { DisclaimerBlock } from "../components/DisclaimerBlock";
+import { FindingsList } from "../components/FindingsList";
 import { ImageViewer } from "../components/ImageViewer";
 import { KnowledgeChain } from "../components/KnowledgeChain";
 import { ModeBadge, ModuleStateBadge, StatusBadge } from "../components/StatusBadge";
+import { ReportSourceBadge } from "../components/ReportSourceBadge";
 import type { AnalysisResult, Artifact, Evidence, Task } from "../types";
 
 const EVIDENCE_META: Record<string, { label: string; color: string }> = {
@@ -36,8 +39,10 @@ export function ReportPage() {
   const [error, setError] = useState("");
   const [selectedEvidence, setSelectedEvidence] = useState<string>("");
   const [retrying, setRetrying] = useState(false);
+  const [jumpLabelCode, setJumpLabelCode] = useState("");
   const cancelled = useRef(false);
   const evidenceRef = useRef<HTMLDivElement | null>(null);
+  const imageViewerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     cancelled.current = false;
@@ -187,6 +192,30 @@ export function ReportPage() {
   const selected: Evidence | undefined = evidenceMap.get(selectedEvidence);
   const sourceOf = (id: string | null) => (id ? result.sources.find((s) => s.id === id) : undefined);
 
+  const llmReport = result.llm_report ?? null;
+  const labelMap = new Map(
+    result.prediction.labels.map((l) => [l.code, { zh: l.label, exploratory: l.exploratory }]),
+  );
+  const heatmapLabels = heatmaps.map((h) => h.label).filter((x): x is string => !!x);
+
+  function jumpToLabel(code: string) {
+    setJumpLabelCode(code);
+    window.requestAnimationFrame(() => {
+      document
+        .getElementById(`label-row-${code}`)
+        ?.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+  }
+
+  function jumpToHeatmap(label: string) {
+    const viewer = imageViewerRef.current;
+    if (!viewer) return;
+    viewer.scrollIntoView({ behavior: "smooth", block: "center" });
+    const buttons = Array.from(viewer.querySelectorAll<HTMLButtonElement>(".heatmap-tabs button"));
+    const idx = heatmapLabels.indexOf(label);
+    if (idx >= 0 && buttons[idx]) buttons[idx].click();
+  }
+
   const eyeLabel = { left: "左眼", right: "右眼", unknown: "未知" }[task.eye_side];
 
   return (
@@ -256,7 +285,9 @@ export function ReportPage() {
             <div className="card-header">
               <h3>原始图像与图像证据</h3>
             </div>
-            <ImageViewer original={original} heatmaps={heatmaps} segmentation={segmentation} />
+            <div ref={imageViewerRef}>
+              <ImageViewer original={original} heatmaps={heatmaps} segmentation={segmentation} />
+            </div>
           </div>
 
           {heatmaps.length > 0 ? (
@@ -367,7 +398,16 @@ export function ReportPage() {
                 </div>
                 <div className="label-table">
                   {result.prediction.labels.map((item) => (
-                    <div className={"label-row" + (item.positive ? " positive" : "")} key={item.code}>
+                    <div
+                      id={`label-row-${item.code}`}
+                      className={"label-row" + (item.positive ? " positive" : "")}
+                      key={item.code}
+                      style={
+                        jumpLabelCode === item.code
+                          ? { outline: "2px solid #2a7fb8", outlineOffset: 2 }
+                          : undefined
+                      }
+                    >
                       <div className="label-name">
                         <b>{item.label}</b>
                         <span className="mono hint">{item.code}</span>
@@ -433,34 +473,67 @@ export function ReportPage() {
             ))}
           </div>
 
-          <div className="card card-pad">
-            <div className="section-title">
-              <span className="dot" />
-              报告描述
-            </div>
-            {result.report_sections.length === 0 && (
-              <div className="muted">报告生成模块未返回内容。</div>
-            )}
-            {result.report_sections.map((s) => (
-              <div key={s.id} className="section-block">
-                <h4>{s.title}</h4>
-                <p>{s.content}</p>
-                {s.evidence_ids.length > 0 && (
-                  <div className="evidence-chips">
-                    {s.evidence_ids.map((id) => (
-                      <EvidenceChip
-                        key={id}
-                        id={id}
-                        evidence={evidenceMap.get(id)}
-                        active={selectedEvidence === id}
-                        onClick={() => selectEvidence(id)}
-                      />
-                    ))}
-                  </div>
-                )}
+          {llmReport ? (
+            <div className="card card-pad">
+              <div className="section-title" style={{ flexWrap: "wrap" }}>
+                <span className="dot" />
+                AI 筛查报告
+                <span style={{ marginLeft: 8 }}>
+                  <ReportSourceBadge source={llmReport.report_source} meta={result.llm_meta} />
+                </span>
               </div>
-            ))}
-          </div>
+              <p>{llmReport.summary}</p>
+              <div className="hint" style={{ marginTop: 10, marginBottom: 4 }}>
+                图像质量
+              </div>
+              <p>{llmReport.quality_note}</p>
+              <div className="hint" style={{ marginTop: 10, marginBottom: 4 }}>
+                本次所见
+              </div>
+              <FindingsList
+                findings={llmReport.findings}
+                recommendations={llmReport.recommendations}
+                labelMap={labelMap}
+                heatmapLabels={heatmapLabels}
+                onJumpLabel={jumpToLabel}
+                onJumpHeatmap={jumpToHeatmap}
+              />
+              <div className="hint" style={{ marginTop: 10, marginBottom: 4 }}>
+                未检出说明
+              </div>
+              <p>{llmReport.negative_summary}</p>
+              <DisclaimerBlock text={llmReport.disclaimer} />
+            </div>
+          ) : (
+            <div className="card card-pad">
+              <div className="section-title">
+                <span className="dot" />
+                报告描述
+              </div>
+              {result.report_sections.length === 0 && (
+                <div className="muted">报告生成模块未返回内容。</div>
+              )}
+              {result.report_sections.map((s) => (
+                <div key={s.id} className="section-block">
+                  <h4>{s.title}</h4>
+                  <p>{s.content}</p>
+                  {s.evidence_ids.length > 0 && (
+                    <div className="evidence-chips">
+                      {s.evidence_ids.map((id) => (
+                        <EvidenceChip
+                          key={id}
+                          id={id}
+                          evidence={evidenceMap.get(id)}
+                          active={selectedEvidence === id}
+                          onClick={() => selectEvidence(id)}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
 
           <div className="card card-pad">
             <div className="section-title">
