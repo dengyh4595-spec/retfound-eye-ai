@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, ApiError } from "../api/client";
-import type { EyeSide, TaskStatus } from "../types";
+import type { EyeSide, RunMode, TaskStatus } from "../types";
 
 const MAX_MB = 20;
 const ALLOWED = ["image/jpeg", "image/png"];
@@ -21,6 +21,7 @@ export function UploadPage() {
   const [error, setError] = useState("");
   const [taskId, setTaskId] = useState("");
   const [exampleLoading, setExampleLoading] = useState(false);
+  const [runMode, setRunMode] = useState<RunMode | null>(null);
   const cancelled = useRef(false);
 
   useEffect(() => {
@@ -34,6 +35,21 @@ export function UploadPage() {
       if (previewUrl) URL.revokeObjectURL(previewUrl);
     };
   }, [previewUrl]);
+
+  useEffect(() => {
+    let alive = true;
+    api
+      .health()
+      .then((h) => {
+        if (alive) setRunMode(h.run_mode);
+      })
+      .catch(() => {
+        if (alive) setRunMode(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   function validate(f: File): string {
     const ext = "." + (f.name.split(".").pop() || "").toLowerCase();
@@ -277,9 +293,9 @@ export function UploadPage() {
               <li>上传并校验图片（真实内容 + 尺寸/像素上限）</li>
               <li>创建异步分析任务</li>
               <li>图像质量检查（第一版未接入）</li>
-              <li>9 标签多标签分类（默认 mock；配置 model_service 后为真实推理）</li>
-              <li>生成模型关注区域与分割图（模拟）</li>
-              <li>检索知识图谱（示例数据）</li>
+              <li>9 标签多标签分类（真实模型推理；演示模式为示例数据）</li>
+              <li>生成模型关注区域热力图（Grad-CAM）</li>
+              <li>检索知识图谱（未接入时标记 missing）</li>
               <li>生成结构化报告并保存</li>
             </ol>
           </div>
@@ -298,13 +314,20 @@ export function UploadPage() {
             </button>
           </div>
 
-          <div className="mock-banner">
-            <span className="ico">!</span>
-            <span>
-              本平台当前为模拟模式（mock）：分类分数、热力图、分割图与知识来源均为固定/示例数据，
-              仅用于流程与界面演示。
-            </span>
-          </div>
+          {runMode === "mock" && (
+            <div className="mock-banner">
+              <span className="ico">!</span>
+              <span>
+                本平台当前为模拟模式（mock）：分类分数、热力图、分割图与知识来源均为固定/示例数据，
+                仅用于流程与界面演示。
+              </span>
+            </div>
+          )}
+          {runMode === "real" && (
+            <div className="hint">
+              当前为真实模型推理：9 标签分类、Grad-CAM 热力图与报告均来自真实模型；未接入的模块会明确标注“未接入”，不会以模拟内容填充。
+            </div>
+          )}
         </div>
       </div>
     </div>
